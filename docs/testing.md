@@ -6,7 +6,26 @@
 - Instrumented Android tests: `app/src/androidTest/java`.
 - Known test gaps: `app/src/test/java/com/reals/app/TestGaps.md`.
 
-## Primary Commands
+## Focused Validation (default)
+
+During a task, run the smallest relevant Gradle task, one invocation at a time, with the flags from `AGENTS.md`:
+
+```powershell
+.\gradlew.bat --daemon --configuration-cache --build-cache --console=plain :app:compileLocalDebugKotlin
+.\gradlew.bat --daemon --configuration-cache --build-cache --console=plain :app:testLocalDebugUnitTest --tests com.reals.app.ui.root.SomeCoordinatorTest --tests com.reals.app.data.mapper.SomeMapperTest
+```
+
+- Prefer one `testLocalDebugUnitTest` invocation with several `--tests` filters for the classes affected by the change.
+- Add `:app:compileLocalDebugAndroidTestKotlin` when instrumented tests changed. Running them requires a connected
+  device or emulator; report compiled-but-not-executed tests as such.
+- Do not run the complete unit-test suite, every variant or every Gradle task during routine work. If a full suite
+  seems necessary, stop and explain why.
+- Report exact commands and results. A passing compile or mocked test is not device, backend or release evidence.
+
+## Full Regression (CI/developer-owned)
+
+The commands below make up the broad regression set. CI runs most of them (see [infra.md](infra.md#github-actions));
+run them locally only when the developer explicitly asks.
 
 ```bash
 ./gradlew :app:validateEnvironmentIsolation
@@ -34,7 +53,7 @@ Run dev/prod validation only after the required Firebase client config and HTTPS
 ```
 
 `devDebug` requires `app/src/dev/google-services.json` with `com.reals.app.dev`, `REALS_DEV_BASE_URL` or
-`realsDevBaseUrl`, and a registered Firebase App Check debug token for the Firebase Android app with package
+`realsDevBaseUrl` (no committed default; see [local-development.md](local-development.md#flavors)), and a registered Firebase App Check debug token for the Firebase Android app with package
 `com.reals.app.dev`. `devRelease` additionally requires Play Integrity setup and suitable complete release signing
 inputs. `prodRelease` requires `app/src/prod/google-services.json` with `com.reals.app` and complete production
 release signing inputs. Production defaults to `https://reals-api.duckdns.org/` and can still be overridden with
@@ -77,13 +96,9 @@ When backend docs or OpenAPI change:
 
 ## Verification Notes
 
-If a Gradle daemon or Kotlin incremental cache fails after concurrent Gradle tasks, stop daemons and rerun sequentially:
-
-```bash
-./gradlew --stop
-./gradlew :app:compileLocalDebugKotlin
-./gradlew :app:testLocalDebugUnitTest
-```
+Never start a second Gradle invocation while one is active. If the Kotlin compiler daemon is demonstrably stalled, follow
+the single in-process retry and stuck-build rules in `AGENTS.md` instead of routinely running `gradlew --stop`, killing
+Java processes or adding `clean`/`--no-daemon`.
 
 For release-like verification, inspect:
 

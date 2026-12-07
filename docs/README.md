@@ -1,31 +1,51 @@
 # Reals Android Documentation
 
-This directory is the canonical documentation set for the Android frontend.
+This directory is the canonical documentation set for the Android frontend. Agent workflow rules live in the root
+`AGENTS.md`; `.aiassistant/rules/` contains JetBrains AI Assistant rules derived from it.
 
-## Files
+## Current documentation
 
-- `architecture.md`: Android structure, layers and feature ownership.
-- `local-development.md`: local setup, flavors, Firebase and emulator notes.
-- `local-android-networking.md`: ADB reverse workflow for local backend and MinIO access.
-- `logging-and-logcat.md`: Reals logging policy and Android Studio/ADB Logcat filters.
-- `testing.md`: automated test strategy and Gradle commands.
-- `security.md`: frontend security and user-content rendering notes.
-- App Check setup and the Android local-flavor exemption are covered in `architecture.md`, `local-development.md`,
-  `infra.md`, `security.md`, and `commons/api.md`.
-- `photo-management-decisions.md`: profile photo UX and implementation decisions.
-- `infra.md`: Android/frontend infrastructure notes.
-- `technical-debt-frontend-mvp.md`: MVP frontend decisions, shortcuts and deferred work.
-- `technical-debt-frontend-prod.md`: production hardening and longer-term frontend work.
+- [architecture.md](architecture.md): source layout, root state and coordinators, session validity, App Check,
+  contract-change steps and lifecycle UX rules.
+- [local-development.md](local-development.md): flavors, backend URL rules, Firebase and App Check setup, local email
+  verification, useful commands and the optimized `localRelease` smoke checklist.
+- [local-android-networking.md](local-android-networking.md): ADB reverse workflow for the local backend and MinIO.
+- [logging-and-logcat.md](logging-and-logcat.md): logging policy and Android Studio/ADB Logcat filters.
+- [testing.md](testing.md): test locations, focused validation and what CI owns.
+- [security.md](security.md): user-content rendering, App Check, network boundaries, participant chat audio, R8 and
+  backup.
+- [infra.md](infra.md): build variants, CI, versioning, secrets, release optimization and signing.
+- [photo-management-decisions.md](photo-management-decisions.md): profile photo UX and upload preprocessing.
+- [backend-contract-notes.md](backend-contract-notes.md): Android-owned contract notes and backend contract changes not
+  yet implemented in Android.
+- [Known test gaps](../app/src/test/java/com/reals/app/TestGaps.md).
 
-## Shared Backend Contract Docs
+## Technical debt
 
-`docs/commons/` mirrors backend-owned contract and domain documentation:
+- [technical-debt-frontend-mvp.md](technical-debt-frontend-mvp.md): MVP decisions, shortcuts and deferred work.
+- [technical-debt-frontend-prod.md](technical-debt-frontend-prod.md): production hardening and longer-term work.
 
-- `commons/api.md`: current backend endpoint summary.
-- `commons/openapi.yaml`: formal OpenAPI contract for client DTOs and API paths.
-- `commons/domain.md`: backend entities, enums and invariants.
-- `commons/state-machine.md`: backend state transitions.
-- `commons/user-flow.md`: end-to-end product/backend flow.
-- `commons/development.md`: shared development conventions.
+## Historical validation reports
 
-`AGENTS.md` at the repository root is the primary instruction file for AI coding agents. `.aiassistant/rules/` contains JetBrains AI Assistant rules derived from the same source of truth.
+These record what was validated at a specific revision. They are not descriptions of current behavior; their
+unresolved items remain open until a later report closes them.
+
+- [profile-web-parity-validation.md](profile-web-parity-validation.md): profile management, owner preview and public
+  location parity with Web (commit `dc7bfef`).
+- [profile-session-revalidation-validation.md](profile-session-revalidation-validation.md): profile ownership and
+  silent revalidation across session renewal (commit `370b965`, in Spanish).
+
+## Shared backend contract docs
+
+Shared contracts in docs/commons/ are mirrored byte-for-byte from reals-backend docs/commons at b7c359d451c33ce1c2c2348cf9185dd7498cd381 — do not edit here.
+
+- [commons/api.md](commons/api.md): endpoint summary.
+- [commons/openapi.yaml](commons/openapi.yaml): formal OpenAPI contract for client DTOs and API paths.
+- [commons/domain.md](commons/domain.md): entities, enums and invariants.
+- [commons/state-machine.md](commons/state-machine.md): state transitions.
+- [commons/user-flow.md](commons/user-flow.md): end-to-end product/backend flow.
+- [commons/development.md](commons/development.md): shared development conventions.
+
+The mirror can be ahead of the Android implementation. See
+[backend-contract-notes.md](backend-contract-notes.md#contract-changes-not-yet-implemented-in-android) for contract
+changes Android has not adopted.

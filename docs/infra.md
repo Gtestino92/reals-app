@@ -17,7 +17,7 @@ The app has one flavor dimension, `environment`:
 | Flavor | Application ID | App label | API URL | Cleartext HTTP |
 | --- | --- | --- | --- | --- |
 | `local` | `com.reals.app.local` | `Reals Local` | Defaults to `http://127.0.0.1:8080/`. | Only local hosts allowed. |
-| `dev` | `com.reals.app.dev` | `Reals Dev` | Must be configured to a real HTTPS host. | no |
+| `dev` | `com.reals.app.dev` | `Reals Dev` | No usable default (placeholder rejected); must be configured to a real HTTPS host. | no |
 | `prod` | `com.reals.app` | `Reals` | Defaults to `https://reals-api.duckdns.org/`. | no |
 
 The Android namespace remains `com.reals.app`; do not rename Kotlin packages to match flavor application IDs.
@@ -30,25 +30,32 @@ The URL is compiled into `BuildConfig.REALS_BASE_URL`. Override defaults with Gr
 | `dev` | `realsDevBaseUrl` | `REALS_DEV_BASE_URL` |
 | `prod` | `realsProdBaseUrl` | `REALS_PROD_BASE_URL` |
 
+The Gradle property wins over the environment variable, which wins over the default. The current shared DEV backend is
+the Railway deployment `https://reals-backend-dev.up.railway.app`; it is not committed to Gradle and must be supplied
+with a trailing `/`. `.example.*` hosts are rejected by build-time validation, so do not use them in commands. Full URL
+rules are in [local-development.md](local-development.md#flavors).
+
 Example:
 
 ```bash
-./gradlew :app:assembleDevDebug -PrealsDevBaseUrl=https://api-dev.example.com/
+./gradlew :app:assembleDevDebug -PrealsDevBaseUrl=https://reals-backend-dev.up.railway.app/
 ```
 
 ## Local Build
 
 ```bash
-./gradlew :app:compileLocalDebugKotlin --no-daemon --console=plain
-./gradlew :app:assembleLocalDebug --no-daemon --console=plain
+./gradlew --daemon --configuration-cache --build-cache --console=plain :app:compileLocalDebugKotlin
+./gradlew --daemon --configuration-cache --build-cache --console=plain :app:assembleLocalDebug
 ```
 
 On Windows PowerShell:
 
 ```powershell
-.\gradlew.bat :app:compileLocalDebugKotlin --no-daemon --console=plain
-.\gradlew.bat :app:assembleLocalDebug --no-daemon --console=plain
+.\gradlew.bat --daemon --configuration-cache --build-cache --console=plain :app:compileLocalDebugKotlin
+.\gradlew.bat --daemon --configuration-cache --build-cache --console=plain :app:assembleLocalDebug
 ```
+
+Routine validation flags and focused task selection are defined in `AGENTS.md` and [testing.md](testing.md).
 
 ## Docker Build
 
@@ -77,22 +84,20 @@ docker compose --profile build build app-build
 
 Current checks are:
 
-- Environment-isolation and App Check dependency validation.
-- Local debug unit tests and lint.
-- Kotlin local debug compilation.
-- Local debug APK assembly.
-- Release-hardening configuration validation.
-- Kotlin local release compilation, local release lint, and optimized local release APK assembly.
-- Local release APK inspection for application ID, label, debuggable state, manifest content, signing status, and
-  non-empty R8 mapping output.
-- Conditional dev debug compilation/APK assembly when `GOOGLE_SERVICES_DEV_JSON_BASE64` and `REALS_DEV_BASE_URL` are configured.
-- Conditional dev release compilation/APK assembly only when dev Firebase config, dev HTTPS URL, and complete release
-  signing inputs are configured.
-- Conditional prod release compilation/APK assembly only when production Firebase config, production HTTPS URL, and
-  complete production release signing inputs are configured.
-- Docker image build validation.
+- Environment-isolation, App Check dependency, release-hardening and release-signing configuration validation.
+- The complete local debug JVM unit-test suite (`testLocalDebugUnitTest`), local debug lint and local debug APK assembly.
+- Local release lint and optimized local release APK assembly with inspection (`verifyLocalReleaseArtifacts`) of
+  application ID, label, debuggable state, manifest content, signing status and non-empty R8 mapping output.
+- On pushes to `development` only: dev debug APK assembly when `GOOGLE_SERVICES_DEV_JSON_BASE64` and
+  `REALS_DEV_BASE_URL` are configured, plus dev release assembly when all four release signing secrets are also present.
+- On `main`/`master` pushes and pull requests targeting them: prod release assembly when production Firebase config and
+  all four release signing secrets are configured. `REALS_PROD_BASE_URL` is optional because Gradle has a prod default.
+- Docker builder image build, always for `main`/`master` refs and otherwise only when Docker/Gradle/workflow files
+  changed, with a Trivy scan (CRITICAL on other refs, HIGH and CRITICAL for `main`/`master`).
 - Local debug APK, local release APK, local release R8 mapping, and local release inspection-report artifact upload.
 - Dependency review on pull requests.
+
+CI does not run instrumented (`androidTest`) tests.
 
 ## Versioning
 
@@ -147,7 +152,8 @@ Dev build validation also requires:
 
 Prod builds default to `https://reals-api.duckdns.org/`; set `REALS_PROD_BASE_URL` only when overriding that default.
 
-Release signing remains optional for `assembleProdRelease`; when real signing is required, use the existing
+Gradle does not require signing for `assembleProdRelease`, but CI only builds `prodRelease` when all four signing
+secrets are present. When real signing is required, use the existing
 `REALS_RELEASE_KEYSTORE_BASE64`, `REALS_RELEASE_STORE_PASSWORD`, `REALS_RELEASE_KEY_ALIAS`, and
 `REALS_RELEASE_KEY_PASSWORD` secrets.
 

@@ -12,9 +12,12 @@ Do not implement these implicitly while working on unrelated tasks.
 
 ### 1.1 Authentication path
 
-MVP decision:
+MVP decision (superseded for Google):
 - Keep Firebase email/password authentication as the only supported sign-up/sign-in path.
 - Defer Google Sign-In and other social providers until after MVP unless onboarding friction becomes a blocker.
+
+Current state: Google Sign-In through Credential Manager and Firebase Auth was added in commit `f776d3b`
+(`ui/auth/GoogleCredentialClient.kt`, `FirebaseAuthRepository`). Other social providers remain deferred.
 
 Acceptance criteria:
 - Email/password sign-up works.
@@ -133,7 +136,11 @@ Dev/prod base URLs must be configured before generating real installable builds.
 
 Status:
 - Android now enforces HTTPS, non-local, non-placeholder dev/prod backend URLs at build time.
-- Real hosted dev and prod API URLs are still external deployment prerequisites.
+- `prod` has a committed default (`https://reals-api.duckdns.org/`). `dev` has no committed URL: the placeholder
+  default is rejected at build time.
+- The current shared DEV backend is the Railway deployment `https://reals-backend-dev.up.railway.app` (the former AWS
+  DEV is no longer the shared DEV). It must be supplied through `realsDevBaseUrl`/`REALS_DEV_BASE_URL`; see
+  [local-development.md](local-development.md#flavors). Device reachability of each hosted URL is not recorded here.
 
 MVP requirement:
 - Configure real dev/staging API URL through Gradle properties or environment variables.
@@ -183,7 +190,9 @@ Acceptance criteria:
 
 ## 4. Explicitly deferred from MVP
 
-The following are not MVP blockers:
+The following are not MVP blockers. FCM push notifications, notification-tap routing through Home and Google Sign-In
+have since been partially or fully implemented; their remaining production work is tracked in
+[technical-debt-frontend-prod.md](technical-debt-frontend-prod.md).
 
 - Firebase Cloud Messaging / push notifications.
 - Notification tap routing.

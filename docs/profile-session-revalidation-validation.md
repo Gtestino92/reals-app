@@ -1,9 +1,14 @@
 # Corrección de ownership y revalidación de perfil
 
+> **Validación histórica.** Registro de la corrección publicada en el commit `370b965` (HEAD inicial `dc7bfef`).
+> Describe lo validado en esa revisión, no el comportamiento actual. Los puntos de «Límites» siguen abiertos salvo que
+> un registro posterior los cierre. El inventario de archivos y el `git diff --stat` originales se conservan en
+> [la versión de 83e4ef7](https://github.com/Gtestino92/reals-app/blob/83e4ef7fdf9a3cbe8ad38ed56b321b00047923d1/docs/profile-session-revalidation-validation.md).
+
 Rama: `feature/profile-web-parity`. HEAD inicial: `dc7bfef67074909ebca06a512594aba977f832b9`.
 Se verificó el worktree limpio, se actualizó la referencia de `origin/development`
 y se comparó la rama antes de editar. Esta corrección no modifica Web, backend,
-contratos HTTP ni `gradle.properties`. La validaci?n se entreg? inicialmente sin commits, push ni merge; el usuario autoriz? posteriormente publicar estas correcciones. No se solicit? merge.
+contratos HTTP ni `gradle.properties`. La validación se entregó inicialmente sin commits, push ni merge; el usuario autorizó posteriormente publicar estas correcciones. No se solicitó merge.
 
 ## Causas
 
@@ -86,12 +91,9 @@ Gradle para ocultarla.
   no certifica restauración de proceso; mantiene aislamiento estricto cuando no
   puede probarse continuidad de autenticación.
 
-El resultado final, el inventario de archivos y `git diff --stat` se registran a continuación.
-
-
 ## Resultado final
 
-`BUILD SUCCESSFUL`: 90 tests JVM, cero fallos. Compilaci?n principal y `:app:compileLocalDebugAndroidTestKotlin` correctas.
+`BUILD SUCCESSFUL`: 90 tests JVM, cero fallos. Compilación principal y `:app:compileLocalDebugAndroidTestKotlin` correctas.
 
 | Clase | Tests | Fallos |
 | --- | ---: | ---: |
@@ -104,68 +106,6 @@ El resultado final, el inventario de archivos y `git diff --stat` se registran a
 | `RealsRootViewModelProfileRoutingTest` | 15 | 0 |
 | `SessionCoordinatorLocalEmailVerificationTest` | 9 | 0 |
 
-`git diff --check`: correcto. Todos los archivos modificados/nuevos decodifican como UTF-8 y no hay marcadores de mojibake en l?neas agregadas.
+`git diff --check`: correcto. Todos los archivos modificados/nuevos decodifican como UTF-8 y no hay marcadores de mojibake en líneas agregadas.
 
-### Diff
-
-`git diff --stat` (archivos ya versionados):
-
-```text
- .../app/data/repository/FirebaseAuthRepository.kt  |  21 +-
- app/src/main/java/com/reals/app/di/AppContainer.kt |   2 +
- .../java/com/reals/app/di/RealsRootDependencies.kt |   3 +
- .../reals/app/domain/model/ProvisionedSession.kt   |  10 +
- .../usecase/ProvisionAndLoadProfileUseCase.kt      |  10 +
- .../app/ui/profile/OwnerProfilePreviewDialog.kt    |   5 +-
- .../reals/app/ui/profile/ProfileQuestionScreen.kt  |   5 +-
- .../reals/app/ui/profile/ProfileStatusScreen.kt    |  11 +-
- .../app/ui/root/OwnerProfilePreviewHandler.kt      |  34 ++-
- .../app/ui/root/ProfileNavigationRestoration.kt    |   2 +-
- .../reals/app/ui/root/ProfileOperationHandler.kt   | 236 ++++++++++++++-------
- .../app/ui/root/ProfileQuestionOperationHandler.kt |  42 +++-
- .../main/java/com/reals/app/ui/root/RealsApp.kt    |   6 +-
- .../java/com/reals/app/ui/root/RealsRootUiState.kt |   1 +
- .../com/reals/app/ui/root/RealsRootViewModel.kt    |  25 +++
- .../com/reals/app/ui/root/SessionCoordinator.kt    |   5 +-
- .../test/java/com/reals/app/testutil/TestApi.kt    |   3 +-
- .../test/java/com/reals/app/testutil/TestDomain.kt |   1 +
- .../app/ui/root/OwnerProfilePreviewHandlerTest.kt  |  89 ++++++++
- .../root/ProfileOperationHandlerCountriesTest.kt   | 114 ++++++++++
- .../ui/root/ProfileQuestionOperationHandlerTest.kt | 101 +++++++++
- .../root/RealsRootViewModelProfileRoutingTest.kt   |  48 +++++
- 22 files changed, 664 insertions(+), 110 deletions(-)
-```
-
-Archivos nuevos sin staging:
-
-- `app/src/androidTest/java/com/reals/app/ui/profile/ProfileResumeLifecycleTest.kt`
-- `app/src/main/java/com/reals/app/ui/root/ProfileReadPolicy.kt`
-- `app/src/test/java/com/reals/app/data/repository/AuthenticationSessionIdentityTest.kt`
-- `docs/profile-session-revalidation-validation.md`
-
-Archivos versionados modificados:
-
-- `app/src/main/java/com/reals/app/data/repository/FirebaseAuthRepository.kt`
-- `app/src/main/java/com/reals/app/di/AppContainer.kt`
-- `app/src/main/java/com/reals/app/di/RealsRootDependencies.kt`
-- `app/src/main/java/com/reals/app/domain/model/ProvisionedSession.kt`
-- `app/src/main/java/com/reals/app/domain/usecase/ProvisionAndLoadProfileUseCase.kt`
-- `app/src/main/java/com/reals/app/ui/profile/OwnerProfilePreviewDialog.kt`
-- `app/src/main/java/com/reals/app/ui/profile/ProfileQuestionScreen.kt`
-- `app/src/main/java/com/reals/app/ui/profile/ProfileStatusScreen.kt`
-- `app/src/main/java/com/reals/app/ui/root/OwnerProfilePreviewHandler.kt`
-- `app/src/main/java/com/reals/app/ui/root/ProfileNavigationRestoration.kt`
-- `app/src/main/java/com/reals/app/ui/root/ProfileOperationHandler.kt`
-- `app/src/main/java/com/reals/app/ui/root/ProfileQuestionOperationHandler.kt`
-- `app/src/main/java/com/reals/app/ui/root/RealsApp.kt`
-- `app/src/main/java/com/reals/app/ui/root/RealsRootUiState.kt`
-- `app/src/main/java/com/reals/app/ui/root/RealsRootViewModel.kt`
-- `app/src/main/java/com/reals/app/ui/root/SessionCoordinator.kt`
-- `app/src/test/java/com/reals/app/testutil/TestApi.kt`
-- `app/src/test/java/com/reals/app/testutil/TestDomain.kt`
-- `app/src/test/java/com/reals/app/ui/root/OwnerProfilePreviewHandlerTest.kt`
-- `app/src/test/java/com/reals/app/ui/root/ProfileOperationHandlerCountriesTest.kt`
-- `app/src/test/java/com/reals/app/ui/root/ProfileQuestionOperationHandlerTest.kt`
-- `app/src/test/java/com/reals/app/ui/root/RealsRootViewModelProfileRoutingTest.kt`
-
-Resumen: identidad expl?cita de autenticaci?n independiente del snapshot; preservaci?n compatible y cancelaci?n real; reads silenciosos con prioridad de writes; reconciliaci?n autorizada y finalizaci?n de pendientes; regresiones JVM y de ciclo de vida Compose.
+Resumen: identidad explícita de autenticación independiente del snapshot; preservación compatible y cancelación real; reads silenciosos con prioridad de writes; reconciliación autorizada y finalización de pendientes; regresiones JVM y de ciclo de vida Compose.

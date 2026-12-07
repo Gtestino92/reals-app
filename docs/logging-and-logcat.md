@@ -17,10 +17,10 @@ Normal Reals development:
 package:mine level:DEBUG
 ```
 
-Exact Reals package:
+Specific flavor (application IDs are `com.reals.app.local`, `com.reals.app.dev` and `com.reals.app`):
 
 ```text
-package:com.reals.app level:DEBUG
+package:com.reals.app.local level:DEBUG
 ```
 
 Cleaner informational view:
@@ -66,6 +66,14 @@ Use the PowerShell helper to stream only the current Reals process:
 
 ```powershell
 .\tools\logcat-reals.ps1
+```
+
+The helper's `-PackageName` defaults to `com.reals.app`, which is the `prod` application ID. For `local` and `dev`
+builds pass the flavor application ID explicitly:
+
+```powershell
+.\tools\logcat-reals.ps1 -PackageName com.reals.app.local
+.\tools\logcat-reals.ps1 -PackageName com.reals.app.dev
 ```
 
 When more than one usable device is connected, choose one serial:

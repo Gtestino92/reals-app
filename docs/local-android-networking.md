@@ -146,7 +146,8 @@ the local app is expected to load images through reverse port `9000`.
 ## Important Limitations
 
 - The local APK reaches the PC only while the ADB reverse tunnel exists.
-- Taking the phone away from the PC requires the future `devDebug` cloud environment.
+- Taking the phone away from the PC requires a `dev` build pointed at the shared hosted DEV backend (see
+  [local-development.md](local-development.md#flavors)).
 - `127.0.0.1` without ADB reverse points to the Android device itself.
 - The script does not open firewall ports.
 - Changing Wi-Fi networks or router IPs no longer matters.

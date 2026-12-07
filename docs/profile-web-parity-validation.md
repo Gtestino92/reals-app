@@ -1,5 +1,11 @@
 # Android profile parity validation
 
+> **Historical validation.** Record of the change published in commit `dc7bfef` (Android base `87e2979`). It
+> describes what was validated at that revision, not current behavior. The "Remaining verification" items stay open
+> until a later record closes them. The original file inventory and `git diff --stat` are preserved in
+> [the 83e4ef7 version](https://github.com/Gtestino92/reals-app/blob/83e4ef7fdf9a3cbe8ad38ed56b321b00047923d1/docs/profile-web-parity-validation.md). The `docs/commons` edits this change made are no longer in the byte-for-byte mirror;
+> their Android-owned content moved to [backend-contract-notes.md](backend-contract-notes.md).
+
 ## Scope and references
 
 Work branch: `feature/profile-web-parity`, without an upstream. Android base and
@@ -154,81 +160,3 @@ compilation. These were targeted follow-ups to the last form/navigation edits:
   keyboard dismissal, system Back, scroll/focus return, configuration change,
   process recreation and foreground resume on Android hardware/emulator.
 - Verify real signed photo URLs and account/session replacement against deployed services.
-
-The final file inventory and tracked `git diff --stat` are recorded below.
-
-
-## Final diff and file inventory
-
-Tracked changes (`git diff --stat`; new files are listed separately):
-
-```text
- .../java/com/reals/app/data/dto/VisualReviewDto.kt |   2 +
- .../com/reals/app/data/mapper/VisualMappers.kt     |   2 +
- .../com/reals/app/domain/model/VisualReview.kt     |   2 +
- .../com/reals/app/ui/chat/PartnerProfileScreen.kt  |   1 +
- .../com/reals/app/ui/chat/VisualProfileCard.kt     |   8 +
- .../reals/app/ui/profile/CreateProfileScreen.kt    |  46 +-
- .../app/ui/profile/MatchPreferencesSection.kt      |  22 +-
- .../reals/app/ui/profile/ProfileDetailsSection.kt  |  26 +-
- .../app/ui/profile/ProfileQuestionPresentation.kt  |  18 +-
- .../reals/app/ui/profile/ProfileQuestionScreen.kt  | 696 +++++----------------
- .../reals/app/ui/profile/ProfileStatusScreen.kt    |  42 +-
- .../reals/app/ui/root/ProfileOperationHandler.kt   | 143 +++--
- .../app/ui/root/ProfileQuestionOperationHandler.kt |  72 ++-
- .../main/java/com/reals/app/ui/root/RealsApp.kt    |  48 +-
- .../java/com/reals/app/ui/root/RealsRootUiState.kt |   3 +
- .../com/reals/app/ui/root/RealsRootViewModel.kt    |  24 +-
- .../test/java/com/reals/app/testutil/TestApi.kt    |   6 +-
- .../ui/profile/ProfileQuestionPresentationTest.kt  |  12 +
- .../root/ProfileOperationHandlerCountriesTest.kt   |  41 ++
- .../ui/root/ProfileQuestionOperationHandlerTest.kt |  29 +
- docs/commons/api.md                                |   1 +
- docs/commons/openapi.yaml                          |  12 +
- docs/commons/user-flow.md                          |  14 +
- 23 files changed, 586 insertions(+), 684 deletions(-)
-```
-
-New files (not staged):
-
-- `app/src/androidTest/java/com/reals/app/ui/profile/ProfileManagementParityTest.kt`
-- `app/src/androidTest/java/com/reals/app/ui/profile/ProfileQuestionInlineTest.kt`
-- `app/src/androidTest/java/com/reals/app/ui/profile/PublicProfilePresentationTest.kt`
-- `app/src/main/java/com/reals/app/ui/chat/PublicProfileLocation.kt`
-- `app/src/main/java/com/reals/app/ui/profile/OwnerProfilePreview.kt`
-- `app/src/main/java/com/reals/app/ui/profile/OwnerProfilePreviewDialog.kt`
-- `app/src/main/java/com/reals/app/ui/profile/ProfileDirtyState.kt`
-- `app/src/main/java/com/reals/app/ui/root/OwnerProfilePreviewHandler.kt`
-- `app/src/main/java/com/reals/app/ui/root/ProfileNavigationRestoration.kt`
-- `app/src/test/java/com/reals/app/ui/chat/PublicProfileLocationTest.kt`
-- `app/src/test/java/com/reals/app/ui/profile/ProfileDirtyStateTest.kt`
-- `app/src/test/java/com/reals/app/ui/root/OwnerProfilePreviewHandlerTest.kt`
-- `docs/profile-web-parity-validation.md`
-
-Modified tracked files:
-
-- `app/src/main/java/com/reals/app/data/dto/VisualReviewDto.kt`
-- `app/src/main/java/com/reals/app/data/mapper/VisualMappers.kt`
-- `app/src/main/java/com/reals/app/domain/model/VisualReview.kt`
-- `app/src/main/java/com/reals/app/ui/chat/PartnerProfileScreen.kt`
-- `app/src/main/java/com/reals/app/ui/chat/VisualProfileCard.kt`
-- `app/src/main/java/com/reals/app/ui/profile/CreateProfileScreen.kt`
-- `app/src/main/java/com/reals/app/ui/profile/MatchPreferencesSection.kt`
-- `app/src/main/java/com/reals/app/ui/profile/ProfileDetailsSection.kt`
-- `app/src/main/java/com/reals/app/ui/profile/ProfileQuestionPresentation.kt`
-- `app/src/main/java/com/reals/app/ui/profile/ProfileQuestionScreen.kt`
-- `app/src/main/java/com/reals/app/ui/profile/ProfileStatusScreen.kt`
-- `app/src/main/java/com/reals/app/ui/root/ProfileOperationHandler.kt`
-- `app/src/main/java/com/reals/app/ui/root/ProfileQuestionOperationHandler.kt`
-- `app/src/main/java/com/reals/app/ui/root/RealsApp.kt`
-- `app/src/main/java/com/reals/app/ui/root/RealsRootUiState.kt`
-- `app/src/main/java/com/reals/app/ui/root/RealsRootViewModel.kt`
-- `app/src/test/java/com/reals/app/testutil/TestApi.kt`
-- `app/src/test/java/com/reals/app/ui/profile/ProfileQuestionPresentationTest.kt`
-- `app/src/test/java/com/reals/app/ui/root/ProfileOperationHandlerCountriesTest.kt`
-- `app/src/test/java/com/reals/app/ui/root/ProfileQuestionOperationHandlerTest.kt`
-- `docs/commons/api.md`
-- `docs/commons/openapi.yaml`
-- `docs/commons/user-flow.md`
-
-Diff summary: additive location mapping/presentation; confirmed owner preview and scoped navigation restoration; inline questions and ordered explicit public selection; normalized form saving, independent feedback and guarded latest-state installation; focused tests and contract/product documentation.
