@@ -149,6 +149,10 @@ Acceptance criteria:
 
 Google Sign-In and other social authentication providers are deferred until after MVP.
 
+Current state: Google Sign-In through Credential Manager and Firebase Auth exists since commit `f776d3b`, and
+`FirebaseAuthRepository` maps Firebase account-collision errors. Whether the account-linking and duplicate-provider
+criteria below are fully met was not re-audited; other providers remain deferred.
+
 Production decision:
 - Revisit after measuring onboarding friction and target audience expectations.
 
@@ -170,6 +174,12 @@ Acceptance criteria:
 
 Production decision pending:
 - Whether email verification is required for provisioning, profile activation or continued account usage.
+
+Current state: the backend enforces verified email for profile-photo upload and profile activation. Android already
+offers resend, the `Ya verifiqué` reload/refresh action and `EMAIL_NOT_VERIFIED` remediation on photo actions (see
+[architecture.md](architecture.md#profile-trust-signals) and
+[local-development.md](local-development.md#local-firebase-email-verification)). The broader product decision below
+remains open.
 
 If backend enforces `EMAIL_NOT_VERIFIED`, frontend must support:
 - clear blocked-state copy;
@@ -387,6 +397,9 @@ Current Android correction:
 
 Remaining production limitation:
 - Future/past validation still depends on the correctness of the Android device or emulator wall clock.
+- Backend `b7c359d` now offers `GET /api/connections/{connectionId}/scheduling-snapshot`, which returns scheduling
+  state with `serverTime` from one transaction. Android has not adopted it (see
+  [backend-contract-notes.md](backend-contract-notes.md#contract-changes-not-yet-implemented-in-android)).
 
 Recommended production hardening:
 - Scheduling/negotiation responses should expose an authoritative `serverTime`, or the networking layer should

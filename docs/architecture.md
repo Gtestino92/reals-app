@@ -15,7 +15,9 @@ The Reals Android app is a Kotlin + Jetpack Compose frontend backed by the Reals
 - `app/src/main/java/com/reals/app/domain/usecase`: thin use-case wrappers.
 - `app/src/main/java/com/reals/app/ui`: Compose screens, UI rules and root orchestration.
 - `app/src/main/java/com/reals/app/notifications`: FCM contracts and local notification helpers.
-- `app/src/main/java/com/reals/app/core`: network, security and time helpers.
+- `app/src/main/java/com/reals/app/foreground`: tracker for the currently visible destination (used by notification
+  presentation).
+- `app/src/main/java/com/reals/app/core`: App Check, Firebase, media, network, security and time helpers.
 
 ## Flow
 
@@ -143,6 +145,8 @@ When backend contracts change:
 5. Add focused tests for DTO/domain mapping and user-facing behavior.
 
 Do not change backend API paths from Android. Keep Retrofit declarations aligned with `docs/commons/openapi.yaml`.
+`docs/commons/` mirrors the backend byte-for-byte and may document endpoints Android does not call yet; those are listed
+in [backend-contract-notes.md](backend-contract-notes.md).
 
 ## Lifecycle UX
 

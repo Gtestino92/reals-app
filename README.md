@@ -101,10 +101,10 @@ Reals has one Android flavor dimension with three isolated environments:
 | Flavor | Application ID | Purpose |
 | --- | --- | --- |
 | `local` | `com.reals.app.local` | Local backend development and repeatable test flows |
-| `dev` | `com.reals.app.dev` | Hosted development environment |
+| `dev` | `com.reals.app.dev` | Shared hosted DEV backend (URL supplied at build time) |
 | `prod` | `com.reals.app` | Production application |
 
-Firebase configuration is flavor-specific and intentionally not committed to the repository.
+Firebase configuration is flavor-specific and intentionally not committed to the repository. Backend URLs are compiled into `BuildConfig.REALS_BASE_URL`; `dev` has no committed default and its build fails until a real HTTPS URL is supplied.
 
 For setup, environment rules, Firebase configuration, and build commands, see [Local development](docs/local-development.md).
 
@@ -125,8 +125,9 @@ Useful entry points:
 - [Domain model](docs/commons/domain.md)
 - [State machine](docs/commons/state-machine.md)
 - [End-to-end user flow](docs/commons/user-flow.md)
+- [Backend contract notes and pending adoption](docs/backend-contract-notes.md)
 
-`docs/commons/` mirrors the backend-owned shared contract and domain documentation so the Android implementation can stay aligned with the server source of truth.
+`docs/commons/` is a byte-for-byte mirror of the backend-owned shared contract and domain documentation; do not edit it here. The mirror can be ahead of the Android implementation: see [backend contract notes](docs/backend-contract-notes.md) for changes Android has not adopted yet.
 
 ## Backend
 

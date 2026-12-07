@@ -14,14 +14,27 @@ The app has one environment flavor dimension:
 | Flavor | Application ID | Visible app name | Backend URL rule | Cleartext |
 | --- | --- | --- | --- | --- |
 | `local` | `com.reals.app.local` | `Reals Local` | Defaults to `http://127.0.0.1:8080/` for ADB reverse. | Allowed only for local hosts by Network Security Config. |
-| `dev` | `com.reals.app.dev` | `Reals Dev` | Must set `realsDevBaseUrl` or `REALS_DEV_BASE_URL` to a real HTTPS host. | Prohibited. |
+| `dev` | `com.reals.app.dev` | `Reals Dev` | No usable default; set `realsDevBaseUrl` or `REALS_DEV_BASE_URL` to a real HTTPS host. | Prohibited. |
 | `prod` | `com.reals.app` | `Reals` | Defaults to `https://reals-api.duckdns.org/`; override with `realsProdBaseUrl` or `REALS_PROD_BASE_URL`. | Prohibited. |
+
+Backend URL resolution in `app/build.gradle.kts` is: Gradle property, then environment variable, then the committed
+default. Every URL must be absolute and end with `/`. The `dev` default is the placeholder
+`https://api-dev.reals.example.com/`, which `validateDevEnvironment` (a dependency of every `dev` build) rejects, so a
+`dev` build fails until a real URL is supplied. `dev` and `prod` must use HTTPS and must not use localhost, loopback,
+emulator-only, `.example.*`, `.invalid` or placeholder hosts.
+
+The current shared DEV backend is the Railway deployment `https://reals-backend-dev.up.railway.app`; the former AWS
+DEV environment is no longer the shared DEV. That origin is not committed to Gradle. Supply it explicitly, for example
+`-PrealsDevBaseUrl=https://reals-backend-dev.up.railway.app/`. CI reads the `REALS_DEV_BASE_URL` secret, whose value is
+not visible from the repository.
 
 The Kotlin/Android namespace remains `com.reals.app`. The installable application ID is flavor-specific, so `local`,
 `dev`, and `prod` can coexist on one device with separate app data, Firebase Auth state, FCM registration, and App
 Check behavior.
 
 The local base URL can be overridden with Gradle property `realsLocalBaseUrl` or environment variable `REALS_LOCAL_BASE_URL`.
+The committed `gradle.properties` sets `realsLocalBaseUrl=http://127.0.0.1:8080/` (the same value as the default) and
+keeps an emulator-only `http://10.0.2.2:8080/` alternative commented out.
 
 The `local` flavor enables `ENABLE_LOCAL_FIREBASE_EMAIL_AUTO_VERIFICATION`.
 `dev` and `prod` keep it disabled and continue to require the normal Firebase
@@ -61,7 +74,7 @@ Firebase is still initialized for every flavor because Firebase Authentication a
 prod. App Check installation and backend header injection are controlled separately by flavor:
 
 - `localDebug` and `localRelease`: App Check disabled; no debug or Play Integrity provider is installed.
-- `devDebug`: debug provider for emulator and direct-device testing against the hosted AWS `dev` environment.
+- `devDebug`: debug provider for emulator and direct-device testing against the shared hosted DEV backend.
 - `devRelease`: Play Integrity.
 - `prodDebug`: debug provider for directly installed physical-device testing against the production environment.
 - `prodRelease`: Play Integrity.
@@ -85,7 +98,7 @@ Firebase Console.
 Because `devDebug` installs as `com.reals.app.dev`, its Firebase App Check debug token must be registered manually under
 the Firebase Android App whose package is `com.reals.app.dev`. Because `prodDebug` installs as `com.reals.app`, its
 Firebase App Check debug token must be registered manually under the production Firebase Android App. This is required
-for emulator and directly installed physical-device testing against the matching hosted AWS backend.
+for emulator and directly installed physical-device testing against the matching hosted backend.
 
 The backend must still verify App Check JWTs normally. A registered debug secret allows Firebase to issue a normal App
 Check token; it is not a reason to disable JWT verification.
@@ -174,7 +187,7 @@ Use the `localDebug` variant for emulator or physical-device testing against a b
 
 Do not mark this smoke test as passed unless it was executed on an installed, optimized `localRelease` APK.
 
-Recorded result:
+Recorded result (historical manual validation; later builds are not covered by it):
 
 - July 21, 2026: a manually installed, signed and optimized `localRelease` APK passed the exercised MVP runtime smoke
   paths on a physical Android device.
@@ -249,4 +262,7 @@ retrace app/build/outputs/mapping/localRelease/mapping.txt obfuscated-stacktrace
 
 ## Backend Contract Docs
 
-The Android repo includes backend-shared docs under `docs/commons/`. Refresh those docs from the backend project when API/domain contracts change, then update Android DTOs, mappers, error handling and UI behavior as needed.
+The Android repo includes backend-shared docs under `docs/commons/`. They are a byte-for-byte copy of
+`reals-backend/docs/commons`: replace them wholesale from the backend when contracts change and never edit them here.
+Android-specific contract notes and changes not yet adopted live in [backend-contract-notes.md](backend-contract-notes.md).
+Update Android DTOs, mappers, error handling and UI behavior in a separate task when adopting a change.

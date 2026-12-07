@@ -17,20 +17,6 @@ remaining positions. Answer edits, deletes and selection changes do not activate
 a draft profile, deactivate a profile, move an active profile to draft, affect
 photo authenticity or change matchmaking filters.
 
-Profile management shows answered questions and the ordered public selection
-together. Existing answers are edited inside their question cards; canceling an
-edit discards only that local draft and does not write. Unanswered questions have
-a separate screen. Public selection changes require an explicit save.
-
-Owners of `ACTIVE` and `DRAFT` profiles can open a read-only preview from the end
-of profile management. It shows confirmed public details, approved photos and up
-to three current selected public answers in saved order. Unsaved edits, private
-affinity answers, search preferences and personal match messages are excluded.
-Previewing a draft does not activate it. Returning preserves the owner's forms.
-
-Public profiles display declared city and a Spanish country name below identity
-when available. This is not verified residence, search location or exact distance.
-
 
 Before profile creation, authenticated clients can fetch
 `GET /api/reference/countries` to populate a country selector. The response is a
@@ -163,8 +149,8 @@ Candidate pairs are processed by `MatchmakingProcessorService`, normally through
 
 Pair exclusion has three separate meanings:
 
-- Active-pair uniqueness is always on, including local profiles. A pair cannot be matched again while they have `CHAT_ACTIVE`, `VISUAL_PHASE`, a `VISUAL_APPROVED` match without a connection, or any non-`CLOSED` connection.
-- Previous-pairing cooldown is temporary and controlled by `matchmaking.exclude-previous-pairing`. It is enabled in dev/prod and disabled in local repeatable profiles. General terminal outcomes use `matchmaking.previous-pairing-cooldown-days` (30 by default); first-chat automatic timeout or inactivity abandonment uses `matchmaking.first-chat-expiration-cooldown-days` (7 by default); first-chat decision mismatch uses `matchmaking.first-chat-decision-mismatch-cooldown-days` (7 by default).
+- When active duplicates are disabled, a pair cannot be matched again while they have `CHAT_ACTIVE`, `VISUAL_PHASE`, a `VISUAL_APPROVED` match without a connection, or an open connection without a terminal Second Chat.
+- Previous-pairing cooldown is temporary and controlled by `matchmaking.exclude-previous-pairing`. By default, completed pairs can match again immediately in dev and local repeatable profiles. Prod applies the historical cooldown. General terminal outcomes use `matchmaking.previous-pairing-cooldown-days` (30 by default); first-chat automatic timeout or inactivity abandonment uses `matchmaking.first-chat-expiration-cooldown-days` (7 by default); first-chat decision mismatch uses `matchmaking.first-chat-decision-mismatch-cooldown-days` (7 by default).
 - User blocks are permanent exclusions in either direction. Normal chat rejection, visual rejection, expiration, scheduling failure and connection closure do not create blocks.
 
 Expired matches are classified by persisted phase evidence. `EXPIRED` with no `VisualReview` is first-chat expiration and uses the 7-day policy; `EXPIRED` with a `VisualReview` is visual-review expiration and uses the 30-day policy. First-chat automatic terminal metadata (`ChatStatus.EXPIRED`/`ABSOLUTE_TIMEOUT` or `ChatStatus.ABANDONED`/`INACTIVITY_TIMEOUT`) supplies `Chat.endedAt` when present, with `Match.updatedAt` as fallback for legacy or safety-net rows. `CHAT_REJECTED` with first-chat `ChatEndReason.FIRST_CHAT_DECISION_MISMATCH` uses the dedicated 7-day decision-mismatch policy; legacy `CHAT_REJECTED` rows without that end reason keep the general 30-day previous-pairing policy. Cooldowns are calculated from existing rows; there is no cleanup job or derived exclusion table.
@@ -523,7 +509,8 @@ are rejected. Once both participants have joined, mutual completion can be
 requested after 10 minutes only if each participant has sent a message. Accepted
 completion sets `FINISHED / SECOND_CHAT_MUTUAL_COMPLETION`; rejection, timeout
 and new-message cancellation keep the chat active and start a one-minute
-cooldown for the requester.
+cooldown for the requester. A timeout's cooldown starts at the request's
+`expiresAt`, and an expired request never blocks messages or other actions.
 
 Partner inactivity is based on `lastMessageAt`, `lastMessageSenderId` and
 `conversationStartedAt`. A participant may send a waiting message before the
@@ -544,7 +531,7 @@ conversation actions when initial silence or partner inactivity is already due,
 but it does not persist terminal state. Active second-chat absolute timeout still
 sets `EXPIRED / ABSOLUTE_TIMEOUT` and is reliability-neutral. `FINISHED`, `ABANDONED` and `EXPIRED` are read-only until
 retention cleanup; when `readOnlyUntil` is reached, the same job marks the chat
-`CLOSED`, closes the connection and releases locks. Ordinary second-chat mutual
+`CLOSED` and closes the connection. Capacity was released when the chat ended. Ordinary second-chat mutual
 and unilateral cancellation are unavailable; safety report and manual block
 remain available. First-chat timeout and cancellation semantics are unchanged.
 
@@ -564,7 +551,7 @@ Admins can also dismiss a report as abusive or unjustified. That resolution crea
 
 ## 10. Completion
 
-A connection eventually reaches `CLOSED`. Closure releases active connection locks, so users are no longer counted against the connection limit for that interaction.
+A connection eventually reaches `CLOSED`. Direct closure releases its engagement locks. For retained Second Chats, the terminal Chat transition already released capacity.
 
 ## 11. Manual block
 
