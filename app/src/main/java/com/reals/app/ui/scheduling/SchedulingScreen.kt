@@ -94,6 +94,7 @@ fun SchedulingScreen(
     message: String?,
     onRefresh: () -> Unit,
     serverClockSnapshot: ServerClockSnapshot? = null,
+    reconcileRequired: Boolean = false,
     onSubmitProposals: (List<String>) -> Unit,
     onAcceptProposal: (String) -> Unit,
     onRejectPartnerProposals: () -> Unit,
@@ -125,7 +126,8 @@ fun SchedulingScreen(
     var expiryRefreshRequested by rememberSaveable(connectionId) { mutableStateOf(false) }
     var showingManualBlockDialog by rememberSaveable(connectionId) { mutableStateOf(false) }
     val lifecycle = schedulingLifecycleUiState(negotiation?.schedulingExpiresAt, nowMillis)
-    val actionsDisabled = lifecycle.expired || manualBlockLoading
+    // Unconfirmed state may belong to an older round: wait for a successful snapshot.
+    val actionsDisabled = lifecycle.expired || manualBlockLoading || reconcileRequired
     val interactionBusy = loading || refreshing || submitting || manualBlockLoading
     val errorPlacement = schedulingErrorPlacement(stage, error)
 

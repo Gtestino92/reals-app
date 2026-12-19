@@ -242,6 +242,14 @@ sealed interface RealsRootUiState {
         val availability: SchedulingAvailability? = null,
         /** Backend clock from the snapshot that produced the fields above, installed with them. */
         val serverClockSnapshot: ServerClockSnapshot? = null,
+        /**
+         * A mutation was attempted but no valid snapshot has confirmed the result, or the last
+         * snapshot was invalid. The previous coherent tuple stays visible and scheduling
+         * actions are blocked until a snapshot read succeeds.
+         */
+        val reconcileRequired: Boolean = false,
+        /** Identifies one opened scheduling screen; reads and writes from another one are ignored. */
+        val instanceId: Long = 0L,
         val error: ApiError? = null,
         val message: String? = null,
     ) : RealsRootUiState

@@ -1184,6 +1184,7 @@ class RealsRootViewModel(
         if (schedulingOpenJob?.isActive == true) return
         homeCoordinator.cancelPendingVisualReviewPhotoPrefetch()
 
+        val generation = nextSchedulingGeneration()
         val pending = RealsRootUiState.Scheduling(
             session = session,
             connectionId = cleanConnectionId,
@@ -1191,15 +1192,13 @@ class RealsRootViewModel(
             partnerName = partnerName,
             returnHomeSurface = returnHomeSurface,
             loading = true,
+            instanceId = generation,
         )
         _uiState.value = pending
 
         val job = viewModelScope.launch {
             val result = schedulingCoordinator.refresh(pending, silent = false)
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != cleanConnectionId || latest.matchId != cleanMatchId) {
-                return@launch
-            }
+            currentSchedulingFor(generation, pending) ?: return@launch
             _uiState.value = result
         }
         schedulingOpenJob = job
@@ -1216,12 +1215,11 @@ class RealsRootViewModel(
         if (schedulingRefreshJob?.isActive == true) return
         if (silent && silentSchedulingRefreshJob?.isActive == true) return
 
-        val connectionId = current.connectionId
-        val matchId = current.matchId
+        // A read never advances the generation: any later mutation or open supersedes it.
+        val generation = schedulingGeneration
         val job = viewModelScope.launch {
             val result = schedulingCoordinator.refresh(current, silent)
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != connectionId || latest.matchId != matchId) return@launch
+            val latest = currentSchedulingFor(generation, current) ?: return@launch
             if (latest.submitting || latest.manualBlock.loading) return@launch
             _uiState.value = result
         }
@@ -1245,22 +1243,25 @@ class RealsRootViewModel(
         val current = _uiState.value as? RealsRootUiState.Scheduling ?: return
         if (current.submitting) return
 
+        // Mutation priority: reads started earlier can no longer install their results, and
+        // are cancelled so they do not block the next refresh. The write itself is never
+        // cancelled or retried.
+        schedulingRefreshJob?.cancel()
+        schedulingRefreshJob = null
         silentSchedulingRefreshJob?.cancel()
         silentSchedulingRefreshJob = null
-        val connectionId = current.connectionId
+        val generation = nextSchedulingGeneration()
         viewModelScope.launch {
             val result = schedulingCoordinator.submitProposals(
                 current.copy(submittingLabel = "Enviando horarios..."),
                 proposedDateTimes,
                 onPending = { pending ->
-                    val latest = _uiState.value as? RealsRootUiState.Scheduling
-                    if (latest?.connectionId == connectionId) {
+                    if (currentSchedulingFor(generation, current) != null) {
                         _uiState.value = pending
                     }
                 },
             )
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != connectionId) return@launch
+            currentSchedulingFor(generation, current) ?: return@launch
             _uiState.value = result
         }
     }
@@ -1270,22 +1271,25 @@ class RealsRootViewModel(
         val cleanProposalId = proposalId.trim()
         if (current.submitting || cleanProposalId.isBlank()) return
 
+        // Mutation priority: reads started earlier can no longer install their results, and
+        // are cancelled so they do not block the next refresh. The write itself is never
+        // cancelled or retried.
+        schedulingRefreshJob?.cancel()
+        schedulingRefreshJob = null
         silentSchedulingRefreshJob?.cancel()
         silentSchedulingRefreshJob = null
-        val connectionId = current.connectionId
+        val generation = nextSchedulingGeneration()
         viewModelScope.launch {
             val result = schedulingCoordinator.acceptProposal(
                 current.copy(submittingLabel = "Aceptando horario..."),
                 cleanProposalId,
                 onPending = { pending ->
-                    val latest = _uiState.value as? RealsRootUiState.Scheduling
-                    if (latest?.connectionId == connectionId) {
+                    if (currentSchedulingFor(generation, current) != null) {
                         _uiState.value = pending
                     }
                 },
             )
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != connectionId) return@launch
+            currentSchedulingFor(generation, current) ?: return@launch
             _uiState.value = result
         }
     }
@@ -1294,27 +1298,57 @@ class RealsRootViewModel(
         val current = _uiState.value as? RealsRootUiState.Scheduling ?: return
         if (current.submitting) return
 
+        // Mutation priority: reads started earlier can no longer install their results, and
+        // are cancelled so they do not block the next refresh. The write itself is never
+        // cancelled or retried.
+        schedulingRefreshJob?.cancel()
+        schedulingRefreshJob = null
         silentSchedulingRefreshJob?.cancel()
         silentSchedulingRefreshJob = null
-        val connectionId = current.connectionId
+        val generation = nextSchedulingGeneration()
         viewModelScope.launch {
             val result = schedulingCoordinator.rejectPartnerProposals(
                 current.copy(submittingLabel = "Rechazando opciones..."),
                 onPending = { pending ->
-                    val latest = _uiState.value as? RealsRootUiState.Scheduling
-                    if (latest?.connectionId == connectionId) {
+                    if (currentSchedulingFor(generation, current) != null) {
                         _uiState.value = pending
                     }
                 },
             )
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != connectionId) return@launch
+            currentSchedulingFor(generation, current) ?: return@launch
             _uiState.value = result
         }
     }
 
+    /**
+     * Scheduling read/write generation. Opening a screen, closing it and every mutation
+     * advance it; reads capture it without advancing. A result installs only for the same
+     * generation, the same opened screen ([RealsRootUiState.Scheduling.instanceId]) and the
+     * same authenticated owner, even if its transport ignored cancellation. Writes are never
+     * cancelled or replayed: an obsolete write result is just not shown.
+     */
+    private var schedulingGeneration = 0L
+
+    private fun nextSchedulingGeneration(): Long {
+        schedulingGeneration += 1
+        return schedulingGeneration
+    }
+
+    private fun currentSchedulingFor(
+        generation: Long,
+        started: RealsRootUiState.Scheduling,
+    ): RealsRootUiState.Scheduling? {
+        if (generation != schedulingGeneration) return null
+        val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return null
+        if (latest.instanceId != started.instanceId) return null
+        if (latest.connectionId != started.connectionId || latest.matchId != started.matchId) return null
+        if (!latest.session.sameProfileOwner(started.session)) return null
+        return latest
+    }
+
     fun closeScheduling() {
         val current = _uiState.value as? RealsRootUiState.Scheduling ?: return
+        nextSchedulingGeneration()
         schedulingOpenJob?.cancel()
         schedulingOpenJob = null
         schedulingRefreshJob?.cancel()
@@ -1326,6 +1360,7 @@ class RealsRootViewModel(
     }
 
     private fun closeSchedulingFromSystemBack(current: RealsRootUiState.Scheduling) {
+        nextSchedulingGeneration()
         schedulingOpenJob?.cancel()
         schedulingOpenJob = null
         schedulingRefreshJob?.cancel()

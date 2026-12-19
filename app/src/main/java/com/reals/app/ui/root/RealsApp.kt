@@ -561,6 +561,7 @@ fun RealsApp(
                 proposals = current.proposals,
                 availability = current.availability,
                 serverClockSnapshot = current.serverClockSnapshot,
+                reconcileRequired = current.reconcileRequired,
                 currentUserId = current.session.user.id,
                 error = current.error,
                 message = current.message,

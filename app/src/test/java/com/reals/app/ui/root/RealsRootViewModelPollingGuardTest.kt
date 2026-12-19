@@ -102,6 +102,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -1038,6 +1039,163 @@ class RealsRootViewModelPollingGuardTest {
             durationMillis = 2_000L,
             sizeBytes = 12_345L,
         )
+
+    // -- R5: scheduling read/write ordering and screen lifetime -----------------------------
+
+    @Test
+    fun `delayed manual scheduling read cannot restore the round replaced by a completed mutation`() = runTest(dispatcher) {
+        val firstReadStarted = CompletableDeferred<Unit>()
+        val releaseFirstRead = CompletableDeferred<Unit>()
+        var reads = 0
+        val api = FakeRealsApi().apply {
+            beforeGetConnectionNegotiationResponse = {
+                if (++reads == 1) {
+                    firstReadStarted.complete(Unit)
+                    releaseFirstRead.await()
+                }
+            }
+            negotiationResponse = Response.success(TestDtos.negotiation("PENDING").copy(roundNumber = 3))
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        firstReadStarted.await()
+        viewModel.rejectSchedulingPartnerProposals()
+        advanceUntilIdle()
+        assertEquals(3, (viewModel.uiState.value as RealsRootUiState.Scheduling).negotiation?.roundNumber)
+
+        // The older read now answers with the old round.
+        api.negotiationResponse = Response.success(TestDtos.negotiation("PENDING"))
+        releaseFirstRead.complete(Unit)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.Scheduling
+        assertEquals(3, state.negotiation?.roundNumber)
+        assertEquals(false, state.submitting)
+        assertEquals(1, api.calls.count { it == "rejectConnectionPartnerProposals" })
+    }
+
+    @Test
+    fun `a mutation releases the refresh slot held by a superseded manual read`() = runTest(dispatcher) {
+        val firstReadStarted = CompletableDeferred<Unit>()
+        val neverReleased = CompletableDeferred<Unit>()
+        var reads = 0
+        val api = FakeRealsApi().apply {
+            beforeGetConnectionNegotiationResponse = {
+                if (++reads == 1) {
+                    firstReadStarted.complete(Unit)
+                    neverReleased.await()
+                }
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        firstReadStarted.await()
+        viewModel.acceptSchedulingProposal("proposal-1")
+        advanceUntilIdle()
+        val readsBefore = reads
+        viewModel.refreshScheduling()
+        advanceUntilIdle()
+
+        assertEquals(readsBefore + 1, reads)
+    }
+
+    @Test
+    fun `scheduling read from a closed screen cannot install into a reopened screen of the same connection`() = runTest(dispatcher) {
+        val readStarted = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            beforeGetConnectionNegotiationResponse = {
+                readStarted.complete(Unit)
+                releaseRead.await()
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        readStarted.await()
+        val reopened = schedulingState().copy(instanceId = 99L, partnerName = "Reopened")
+        viewModel.setState(reopened)
+        releaseRead.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(reopened, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `scheduling read cannot install into a replacement session`() = runTest(dispatcher) {
+        val readStarted = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            beforeGetConnectionNegotiationResponse = {
+                readStarted.complete(Unit)
+                releaseRead.await()
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        readStarted.await()
+        val replacement = schedulingState().copy(
+            session = TestDomain.session().copy(authenticationSessionId = "replacement-auth-session"),
+        )
+        viewModel.setState(replacement)
+        releaseRead.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(replacement, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `scheduling mutation result cannot install into a reopened screen of the same connection`() = runTest(dispatcher) {
+        val submitStarted = CompletableDeferred<Unit>()
+        val releaseSubmit = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            beforeSubmitConnectionProposalsResponse = {
+                submitStarted.complete(Unit)
+                releaseSubmit.await()
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.submitSchedulingProposals(listOf("2026-12-20T20:00:00Z"))
+        runCurrent()
+        submitStarted.await()
+        val reopened = schedulingState().copy(instanceId = 99L)
+        viewModel.setState(reopened)
+        releaseSubmit.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(reopened, viewModel.uiState.value)
+        // The write was neither cancelled nor replayed.
+        assertEquals(1, api.calls.count { it == "submitConnectionProposals" })
+    }
+
+    @Test
+    fun `open scheduling read overlapping a refresh installs only the newest screen result`() = runTest(dispatcher) {
+        val api = FakeRealsApi()
+        val viewModel = viewModel(api)
+        viewModel.setState(RealsRootUiState.Ready(TestDomain.session()))
+
+        viewModel.openScheduling("connection-1", "match-1", "Alex")
+        viewModel.refreshScheduling()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.Scheduling
+        assertEquals(false, state.loading)
+        assertEquals(false, state.reconcileRequired)
+        assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
+    }
 
     private fun schedulingState(
         connectionId: String = "connection-1",

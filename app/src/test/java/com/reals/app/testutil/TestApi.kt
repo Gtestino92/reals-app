@@ -952,7 +952,8 @@ class FakeRealsApi : RealsApi {
 
     /** Overrides the scheduling snapshot derived from the per-resource scheduling fakes. */
     var schedulingSnapshotResponse: Response<SchedulingSnapshotResponseDto>? = null
-    var schedulingSnapshotServerTime: String = "2026-12-19T12:00:00Z"
+    /** Top-level clock; by default the availability clock, as the backend uses one clock for both. */
+    var schedulingSnapshotServerTime: String? = null
 
     override suspend fun getConnectionSchedulingSnapshot(
         authorization: String,
@@ -982,7 +983,9 @@ class FakeRealsApi : RealsApi {
                 negotiation = negotiationResponse.body(),
                 proposals = proposalsResponse.body().orEmpty(),
                 availability = schedulingAvailabilityResponse.body(),
-                serverTime = schedulingSnapshotServerTime,
+                serverTime = schedulingSnapshotServerTime
+                    ?: schedulingAvailabilityResponse.body()?.serverTime
+                    ?: "2026-12-19T12:00:00Z",
             ),
         )
     }
