@@ -12,6 +12,7 @@ import com.reals.app.domain.model.HomeState
 import com.reals.app.domain.model.VisualProfile
 import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
 import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
@@ -83,6 +84,7 @@ class HomeCoordinatorPendingVisualReviewPrefetchTest {
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),
                 dismissSecondChat = DismissSecondChatForConnectionUseCase(chatRepository),
+                getQueueStatus = GetQueueStatusUseCase(matchmakingRepository),
             ),
             scope = scope,
             onOpenFirstChat = { _, _, _ -> },

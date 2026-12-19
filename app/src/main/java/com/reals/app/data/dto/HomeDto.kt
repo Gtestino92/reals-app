@@ -13,15 +13,23 @@ data class HomeResponseDto(
 )
 
 /**
- * `GET /api/me/home/snapshot`. The owner `profile` summary is not mapped: Android
- * takes profile status from [HomeResponseDto.profileStatus].
+ * `GET /api/me/home/snapshot`. The nullable owner [profile] summary is read from the same
+ * transaction as [home] and is validated against the authenticated session before use.
  */
 @Serializable
 data class HomeSnapshotResponseDto(
     val home: HomeResponseDto,
+    val profile: HomeSnapshotProfileResponseDto? = null,
     val statusBefore: HomeStatusResponseDto,
     val nextRefreshAt: String? = null,
     val reconciled: Boolean,
+)
+
+@Serializable
+data class HomeSnapshotProfileResponseDto(
+    val id: String,
+    val userId: String,
+    val status: String,
 )
 
 @Serializable

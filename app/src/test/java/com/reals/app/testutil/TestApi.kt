@@ -25,6 +25,7 @@ import com.reals.app.data.dto.FirstChatGuidanceResponseDto
 import com.reals.app.data.dto.HomeResponseDto
 import com.reals.app.data.dto.HomePendingStateResponseDto
 import com.reals.app.data.dto.HomeSnapshotResponseDto
+import com.reals.app.data.dto.HomeSnapshotProfileResponseDto
 import com.reals.app.data.dto.HomeStatusResponseDto
 import com.reals.app.data.dto.LegalDocumentActionResponseDto
 import com.reals.app.data.dto.LegalStatusResponseDto
@@ -255,6 +256,13 @@ class FakeRealsApi : RealsApi {
     var reorderPhotosResponse: Response<List<PhotoResponseDto>> = Response.success(listOf(TestDtos.photo()))
     var photoResponse: Response<PhotoResponseDto> = Response.success(TestDtos.photo())
     var queueResponse: Response<QueueStatusResponseDto> = Response.success(TestDtos.queueStatus())
+    /** Per-call overrides of [queueResponse]: POST, DELETE and GET of the queue. */
+    var enqueueResponse: Response<QueueStatusResponseDto>? = null
+    var leaveQueueResponse: Response<QueueStatusResponseDto>? = null
+    var queueStatusResponse: Response<QueueStatusResponseDto>? = null
+    var beforeEnqueueResponse: suspend () -> Unit = {}
+    var beforeLeaveQueueResponse: suspend () -> Unit = {}
+    var beforeDismissSecondChatResponse: suspend () -> Unit = {}
     var matchResponse: Response<MatchResponseDto> = Response.success(TestDtos.match())
     var userBlockResponse: Response<UserBlockResponseDto> = Response.success(TestDtos.userBlock())
     var chatResponse: Response<ChatResponseDto> = Response.success(TestDtos.chat())
@@ -386,11 +394,23 @@ class FakeRealsApi : RealsApi {
         return Response.success(
             HomeSnapshotResponseDto(
                 home = home,
+                profile = homeSnapshotOwner(home),
                 statusBefore = statusBefore,
                 nextRefreshAt = homeSnapshotNextRefreshAt,
                 reconciled = homeSnapshotReconciled,
             ),
         )
+    }
+
+    /** Overrides the derived snapshot owner; by default it is the owner of [profileResponse]. */
+    var homeSnapshotOwnerOverride: HomeSnapshotProfileResponseDto? = null
+
+    /** The owner profile from [profileResponse], with the Home's profile status (null without either). */
+    fun homeSnapshotOwner(home: HomeResponseDto): HomeSnapshotProfileResponseDto? {
+        homeSnapshotOwnerOverride?.let { return it }
+        val status = home.profileStatus ?: return null
+        val profile = profileResponse.body()?.takeIf { profileResponse.isSuccessful } ?: return null
+        return HomeSnapshotProfileResponseDto(id = profile.id, userId = profile.userId, status = status)
     }
 
     override suspend fun getHomeStatus(authorization: String): Response<HomeStatusResponseDto> =
@@ -649,16 +669,18 @@ class FakeRealsApi : RealsApi {
         authorization: String,
         body: EnqueueMatchmakingRequestDto,
     ): Response<QueueStatusResponseDto> =
-        record("enqueueMatchmaking", authorization) {
+        record("enqueueMatchmaking", authorization, beforeResponse = beforeEnqueueResponse) {
             enqueueBody = body
-            queueResponse
+            enqueueResponse ?: queueResponse
         }
 
     override suspend fun leaveMatchmakingQueue(authorization: String): Response<QueueStatusResponseDto> =
-        record("leaveMatchmakingQueue", authorization) { queueResponse }
+        record("leaveMatchmakingQueue", authorization, beforeResponse = beforeLeaveQueueResponse) {
+            leaveQueueResponse ?: queueResponse
+        }
 
     override suspend fun getMatchmakingQueueStatus(authorization: String): Response<QueueStatusResponseDto> =
-        record("getMatchmakingQueueStatus", authorization) { queueResponse }
+        record("getMatchmakingQueueStatus", authorization) { queueStatusResponse ?: queueResponse }
 
     override suspend fun getMatch(
         authorization: String,
@@ -921,7 +943,12 @@ class FakeRealsApi : RealsApi {
         authorization: String,
         connectionId: String,
     ): Response<ConnectionDismissalResponseDto> =
-        record("dismissSecondChatForConnection", authorization, connectionId) { connectionDismissalResponse }
+        record(
+            "dismissSecondChatForConnection",
+            authorization,
+            connectionId,
+            beforeResponse = beforeDismissSecondChatResponse,
+        ) { connectionDismissalResponse }
 
     /** Overrides the scheduling snapshot derived from the per-resource scheduling fakes. */
     var schedulingSnapshotResponse: Response<SchedulingSnapshotResponseDto>? = null

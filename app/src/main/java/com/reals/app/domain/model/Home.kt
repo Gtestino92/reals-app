@@ -19,6 +19,14 @@ data class HomeSnapshot(
     val statusBefore: HomeStatus,
     val nextRefreshAt: String?,
     val reconciled: Boolean,
+    /** Owner profile from the same transaction; null when the account has no profile. */
+    val owner: HomeSnapshotOwner? = null,
+)
+
+data class HomeSnapshotOwner(
+    val profileId: String,
+    val userId: String,
+    val status: ProfileStatus?,
 )
 
 data class HomeStatus(

@@ -274,6 +274,7 @@ class AppContainer(context: Context) {
             getHomePending = getHomePendingUseCase,
             leaveQueue = leaveQueueUseCase,
             dismissSecondChat = dismissSecondChatForConnectionUseCase,
+            getQueueStatus = getQueueStatusUseCase,
         ),
         manualBlock = ManualBlockFeatureDependencies(
             blockMatchParticipant = blockMatchParticipantUseCase,

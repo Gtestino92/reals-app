@@ -14,6 +14,7 @@ import com.reals.app.domain.model.HomeStatus
 import com.reals.app.domain.model.SearchLocationInput
 import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
 import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
@@ -57,7 +58,7 @@ class HomeCoordinatorCancelTest {
             }
         }
         val state = MutableStateFlow<RealsRootUiState>(
-            ready(phase = MatchmakingSearchUiPhase.Searching, inQueue = true),
+            ready(phase = MatchmakingSearchUiPhase.Searching, inQueue = true, homeStatusVersion = TestDtos.homeStatus().version),
         )
         val coordinator = coordinator(api, state, this)
 
@@ -171,7 +172,7 @@ class HomeCoordinatorCancelTest {
     }
 
     @Test
-    fun `silent home poll stores first clean version without loading full home`() = runBlocking {
+    fun `silent home poll reads the full Home when the installed version is unknown`() = runBlocking {
         val api = FakeRealsApi().apply {
             homeStatusResponse = Response.success(TestDtos.homeStatus(version = 5, dirty = false))
         }
@@ -181,8 +182,10 @@ class HomeCoordinatorCancelTest {
 
         coordinator(api, state, this).pollHomeStateSilently()
         yield()
+        yield()
 
-        assertEquals(listOf("getHomeStatus"), api.calls)
+        // A Home of unknown version cannot be dated, so a clean status does not confirm it.
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(5L, ready.home.homeStatusVersion)
     }
@@ -823,11 +826,14 @@ class HomeCoordinatorCancelTest {
         coordinator.reenterMatchmakingOrLoadHome(TestDomain.session())
 
         val ready = state.value as RealsRootUiState.Ready
-        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls.takeLast(2))
+        // A 500 does not prove the automatic re-entry failed: reconcile, never replay.
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot", "getMatchmakingQueueStatus"), api.calls.takeLast(3))
+        assertEquals(2, api.calls.count { it == "enqueueMatchmaking" }) // priming + one re-entry, no replay
         assertEquals(
             "Aprobaste el chat. No pudimos volver a iniciar la búsqueda automáticamente.",
             ready.home.homeMessage,
         )
+        assertEquals(HomeReconcileNeed.Queue, ready.home.homeReconcile)
     }
 
     private fun coordinator(
@@ -849,6 +855,7 @@ class HomeCoordinatorCancelTest {
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),
                 dismissSecondChat = DismissSecondChatForConnectionUseCase(chatRepository),
+                getQueueStatus = GetQueueStatusUseCase(matchmakingRepository),
             ),
             scope = scope,
             onOpenFirstChat = { _, _, _ -> },

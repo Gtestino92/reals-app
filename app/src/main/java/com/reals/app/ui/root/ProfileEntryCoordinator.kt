@@ -31,7 +31,7 @@ internal class ProfileEntryCoordinator(
             }
 
             if (snapshot.profile.status == ProfileStatus.Draft) {
-                when (val home = readSettledHomeSnapshot { getHomeSnapshot() }) {
+                when (val home = readSettledHomeSnapshot(session) { getHomeSnapshot() }) {
                     is ApiResult.Success -> {
                         if (home.value.home.canRemainInHomeForProfileStatus()) {
                             return ProfileEntryResult.LoadHome(

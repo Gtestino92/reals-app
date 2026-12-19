@@ -10,6 +10,7 @@ import com.reals.app.di.HomeFeatureDependencies
 import com.reals.app.domain.model.SearchLocationInput
 import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
@@ -321,6 +322,7 @@ class HomeCoordinatorSnapshotTest {
     ): Response<HomeSnapshotResponseDto> = Response.success(
         HomeSnapshotResponseDto(
             home = emptyHomeDto(),
+            profile = com.reals.app.data.dto.HomeSnapshotProfileResponseDto(id = "profile-1", userId = "user-1", status = "ACTIVE"),
             statusBefore = TestDtos.homeStatus(version = version, serverTime = T),
             nextRefreshAt = nextRefreshAt,
             reconciled = reconciled,
@@ -364,6 +366,7 @@ class HomeCoordinatorSnapshotTest {
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),
                 dismissSecondChat = DismissSecondChatForConnectionUseCase(chatRepository),
+                getQueueStatus = GetQueueStatusUseCase(matchmakingRepository),
             ),
             scope = scope,
             onOpenFirstChat = { _, _, _ -> },

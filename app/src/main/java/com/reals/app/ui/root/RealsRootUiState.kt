@@ -367,12 +367,31 @@ data class PhotoManagementUiState(
     val photoActionMessage: String? = null,
 )
 
+/** Why the retained Home cannot yet be trusted for Search or automatic engagement entry. */
+enum class HomeReconcileNeed {
+    None,
+
+    /** The last full read failed or never settled; [HomeUiState.homeState] is the last confirmed Home. */
+    Home,
+
+    /**
+     * A queue admission or cancellation outcome is unknown (a lost acknowledgment is not a
+     * rollback). Only an explicit refresh that finds queue and Home in agreement clears it.
+     */
+    Queue,
+}
+
 data class HomeUiState(
     val homeState: HomeState? = null,
     /** Baseline Home version installed together with [homeState]; never updated alone after a new Home. */
     val homeStatusVersion: Long? = null,
-    /** Earliest advertised refresh boundary remembered with [homeState] (backend time). */
+    /**
+     * Earliest advertised refresh boundary (backend time) for [homeState]: replaced with every
+     * Home installation, and lowered when a status sample advertises an earlier marker.
+     */
     val homeRefreshBoundary: String? = null,
+    /** Reconciliation still required before Search or automatic engagement entry. */
+    val homeReconcile: HomeReconcileNeed = HomeReconcileNeed.None,
     val screenModel: HomeScreenModel? = null,
     val surface: HomeSurface = HomeSurface.Overview,
     val allowDraftHomeWithoutInteractions: Boolean = false,

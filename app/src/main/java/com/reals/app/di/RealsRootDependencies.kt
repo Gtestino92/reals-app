@@ -49,6 +49,7 @@ import com.reals.app.domain.usecase.GetSecondChatStatusUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
 import com.reals.app.domain.usecase.FinalizeAccountDeletionUseCase
 import com.reals.app.domain.usecase.JoinSecondChatUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.LeaveQueueUseCase
 import com.reals.app.domain.usecase.MarkLocalFirebaseEmailVerified
 import com.reals.app.domain.usecase.PatchMyAffinityAnswerUseCase
@@ -161,6 +162,8 @@ data class HomeFeatureDependencies(
     val getHomePending: GetHomePendingUseCase,
     val leaveQueue: LeaveQueueUseCase,
     val dismissSecondChat: DismissSecondChatForConnectionUseCase,
+    /** Queue membership, read only to reconcile an uncertain or confirmed queue mutation. */
+    val getQueueStatus: GetQueueStatusUseCase,
 )
 
 data class FirstChatFeatureDependencies(

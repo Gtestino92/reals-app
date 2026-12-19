@@ -19,6 +19,7 @@ import com.reals.app.domain.model.ChatType
 import com.reals.app.domain.model.HomeActiveInteractionsSummary
 import com.reals.app.domain.model.HomeChat
 import com.reals.app.domain.model.HomeMatchmaking
+import com.reals.app.domain.model.HomeSnapshotOwner
 import com.reals.app.domain.model.HomeMatchmakingBlockedReason
 import com.reals.app.domain.model.HomeNextStep
 import com.reals.app.domain.model.HomePassiveNotice
@@ -41,6 +42,13 @@ fun HomeResponseDto.toDomain(): HomeState = HomeState(
 
 fun HomeSnapshotResponseDto.toDomain(): HomeSnapshot = HomeSnapshot(
     home = home.toDomain(),
+    owner = profile?.let { owner ->
+        HomeSnapshotOwner(
+            profileId = owner.id,
+            userId = owner.userId,
+            status = ProfileStatus.fromBackend(owner.status),
+        )
+    },
     statusBefore = statusBefore.toDomain(),
     nextRefreshAt = nextRefreshAt,
     reconciled = reconciled,

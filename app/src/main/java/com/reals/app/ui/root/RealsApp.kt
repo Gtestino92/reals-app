@@ -357,6 +357,7 @@ fun RealsApp(
                             screenModel = current.home.screenModel,
                             homeLoading = current.homeLoading,
                             homeError = current.homeError,
+                            homeReconcileRequired = current.home.homeReconcile != HomeReconcileNeed.None,
                             homeMessage = current.homeMessage,
                             matchmakingSearchPhase = current.home.matchmakingSearchPhase,
                             accountDeleteLoading = current.deletingAccount,

@@ -124,6 +124,8 @@ fun MatchmakingHomeScreen(
     onChangePassword: (currentPassword: String, newPassword: String) -> Unit,
     onDeleteAccount: () -> Unit,
     onSupportReals: () -> Unit,
+    /** The retained Home is unconfirmed: Search and its location preparation wait for reconciliation. */
+    homeReconcileRequired: Boolean = false,
 ) {
     if (screenModel == null && homeLoading) {
         LoadingHomeStateScreen()
@@ -290,6 +292,7 @@ fun MatchmakingHomeScreen(
     val canPrewarmSearchLocation = screenModel != null &&
         matchmakingSearchPhase == MatchmakingSearchUiPhase.Idle &&
         !homeLoading &&
+        !homeReconcileRequired &&
         profile.status == ProfileStatus.Active &&
         model.matchmaking.canSearch &&
         !model.matchmaking.inQueue &&
@@ -298,7 +301,7 @@ fun MatchmakingHomeScreen(
     val shouldAutoRequestLocationPermission = shouldAutoRequestHomeLocationPermission(
         profileStatus = profile.status,
         screenModel = screenModel,
-        homeLoading = homeLoading,
+        homeLoading = homeLoading || homeReconcileRequired,
         matchmakingSearchPhase = matchmakingSearchPhase,
         hasLocationPermission = hasLocationPermission(context),
         autoLocationPermissionRequested = autoLocationPermissionRequested,
@@ -335,6 +338,7 @@ fun MatchmakingHomeScreen(
             profile = profile,
             screenModel = model,
             homeLoading = homeLoading,
+            searchBlocked = homeReconcileRequired,
             homeError = homeError,
             homeMessage = homeMessage,
             nowMillis = nowMillis,
@@ -426,6 +430,7 @@ private fun MatchmakingIdleScreen(
     profile: Profile,
     screenModel: HomeScreenModel,
     homeLoading: Boolean,
+    searchBlocked: Boolean,
     homeError: ApiError?,
     homeMessage: String?,
     nowMillis: Long,
@@ -472,7 +477,7 @@ private fun MatchmakingIdleScreen(
     var accountExpanded by rememberSaveable(profile.id) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val busy = homeLoading || accountDeleteLoading || changePasswordLoading
-    val canSearch = screenModel.matchmaking.canSearch
+    val canSearch = screenModel.matchmaking.canSearch && !searchBlocked
     val blockedReason = screenModel.matchmaking.blockedReason
     val pendingPresentation = homePendingPresentation(screenModel, nowMillis)
     val matchmakingUnavailable = matchmakingUnavailablePresentation(screenModel.matchmaking, nowMillis)
