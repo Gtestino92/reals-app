@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -171,6 +172,24 @@ class HomeCoordinatorSnapshotTest {
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(HomeSurface.Pending, ready.home.surface)
         assertEquals(2L, ready.home.homeStatusVersion)
+    }
+
+    @Test
+    fun `local notice is retired when the Home surface changes but errors stay`() = runTest {
+        val error = com.reals.app.core.network.ApiError.Network("offline")
+        val initial = readyWith(version = 1).let {
+            it.copy(home = it.home.copy(homeMessage = "Eliminamos este segundo chat de tu Home.", homeError = error))
+        }
+        val state = MutableStateFlow<RealsRootUiState>(initial)
+        val coordinator = coordinator(FakeRealsApi(), state, this)
+
+        coordinator.showHomeSurface(HomeSurface.Overview)
+        assertEquals("Eliminamos este segundo chat de tu Home.", (state.value as RealsRootUiState.Ready).home.homeMessage)
+        coordinator.showHomeSurface(HomeSurface.Pending)
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertNull(ready.home.homeMessage)
+        assertSame(error, ready.home.homeError)
     }
 
     @Test

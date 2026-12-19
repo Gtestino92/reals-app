@@ -517,7 +517,8 @@ class RealsRootViewModel(
 
     fun openProfileManagement() {
         val current = _uiState.value as? RealsRootUiState.Ready ?: return
-        _uiState.value = current.copy(
+        // Feedback from an earlier visit is stale once management is reopened.
+        _uiState.value = current.clearProfileFeedback().copy(
             editingActiveProfile = true,
             profileManagementDestination = ProfileManagementDestination.Profile,
         )
@@ -526,7 +527,7 @@ class RealsRootViewModel(
 
     fun openSearchManagement() {
         val current = _uiState.value as? RealsRootUiState.Ready ?: return
-        _uiState.value = current.copy(
+        _uiState.value = current.clearProfileFeedback().copy(
             editingActiveProfile = true,
             profileManagementDestination = ProfileManagementDestination.Search,
         )

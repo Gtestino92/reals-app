@@ -22,6 +22,7 @@ import com.reals.app.domain.model.PermanentBanAppealStatus
 import com.reals.app.domain.model.ProfileSnapshot
 import com.reals.app.domain.model.ProvisionedSession
 import com.reals.app.domain.model.SessionBootstrap
+import com.reals.app.domain.model.sameProfileOwner
 import com.reals.app.domain.usecase.AuthenticationSessionChanged
 import com.reals.app.domain.usecase.ProfileOwnerMismatch
 import com.reals.app.ui.auth.GoogleCredentialResult
@@ -381,12 +382,10 @@ internal class SessionCoordinator(
                     )
                 }
 
-                is ApiResult.Failure -> {
-                    uiState.value = current.copy(
-                        account = current.account.copy(
-                            deletingAccount = false,
-                            accountDeleteError = result.error,
-                        ),
+                is ApiResult.Failure -> updateLatestAccount(current) { account ->
+                    account.copy(
+                        deletingAccount = false,
+                        accountDeleteError = result.error,
                     )
                 }
             }
@@ -457,8 +456,8 @@ internal class SessionCoordinator(
                 )
                 return@launch
             }
-            uiState.value = pending.copy(
-                account = pending.account.copy(
+            updateLatestAccount(pending) { account ->
+                account.copy(
                     changingPassword = false,
                     changePasswordMessage = if (result == ChangePasswordResult.Success) {
                         "Contraseña actualizada."
@@ -466,8 +465,8 @@ internal class SessionCoordinator(
                         null
                     },
                     changePasswordError = result.toChangePasswordMessageOrNull(),
-                ),
-            )
+                )
+            }
         }
     }
 
@@ -581,6 +580,20 @@ internal class SessionCoordinator(
                 }
             }
         }
+    }
+
+    /**
+     * Applies an account-operation result to the latest Ready of the same owner, so Home or
+     * profile updates installed while the operation was suspended are kept and a replaced or
+     * signed-out session is never resurrected.
+     */
+    private fun updateLatestAccount(
+        started: RealsRootUiState.Ready,
+        update: (AccountUiState) -> AccountUiState,
+    ) {
+        val latest = uiState.value as? RealsRootUiState.Ready ?: return
+        if (!latest.session.sameProfileOwner(started.session)) return
+        uiState.value = latest.copy(account = update(latest.account))
     }
 
     private fun isCurrentAuthentication(generation: String): Boolean =

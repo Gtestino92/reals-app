@@ -503,6 +503,8 @@ private fun MatchmakingIdleScreen(
         PendingInteractionsScreen(
             presentation = pendingPresentation,
             busy = busy,
+            homeError = homeError,
+            homeMessage = homeMessage,
             nowMillis = nowMillis,
             onBackHome = onBackHome,
             onOpenVisualApproval = onOpenVisualApproval,
@@ -589,6 +591,18 @@ private fun MatchmakingIdleScreen(
         )
         if (matchmakingUnavailable != null) {
             MatchmakingUnavailableCard(matchmakingUnavailable)
+            // Home read failures and local notices must stay visible while search is unavailable.
+            homeError?.let {
+                Spacer(modifier = Modifier.height(12.dp))
+                ApiErrorFeedbackCard(it, ErrorContext.Home)
+                OutlinedButton(onClick = onRefreshHome, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (homeLoading) "Actualizando..." else "Reintentar estado")
+                }
+            }
+            homeMessage?.let {
+                Spacer(modifier = Modifier.height(12.dp))
+                SuccessFeedback(it)
+            }
         } else {
             Card(
             modifier = Modifier.fillMaxWidth(),

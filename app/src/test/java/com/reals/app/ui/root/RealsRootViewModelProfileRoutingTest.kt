@@ -101,6 +101,26 @@ class RealsRootViewModelProfileRoutingTest {
         assertEquals(newer, vm.uiState.value)
     }
 
+    @Test fun `reopening profile or search management retires feedback from an earlier visit`() = runTest(dispatcher) {
+        val vm = RealsRootViewModel(rootViewModelTestDependencies(FakeRealsApi()), autoRefreshSession = false)
+        val stale = RealsRootUiState.Ready(TestDomain.session()).let {
+            it.copy(profileOp = it.profileOp.copy(profileUpdateMessage = "Perfil actualizado.", matchFiltersMessage = "Filtros actualizados."))
+        }
+        vm.setState(stale)
+
+        vm.openProfileManagement()
+        var ready = vm.uiState.value as RealsRootUiState.Ready
+        assertEquals(null, ready.profileOp.profileUpdateMessage)
+        assertEquals(null, ready.profileOp.matchFiltersMessage)
+        assertTrue(ready.editingActiveProfile)
+
+        vm.setState(stale)
+        vm.openSearchManagement()
+        ready = vm.uiState.value as RealsRootUiState.Ready
+        assertEquals(null, ready.profileOp.matchFiltersMessage)
+        advanceUntilIdle()
+    }
+
     @Test fun `collector preserves compatible renewal and clears new authentication`() = runTest {
         val vm = viewModel(FakeRealsApi())
         vm.setState(RealsRootUiState.Ready(session = TestDomain.session(), editingActiveProfile = true))

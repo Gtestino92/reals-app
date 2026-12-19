@@ -157,8 +157,10 @@ internal class HomeCoordinator(
     fun showHomeSurface(surface: HomeSurface) {
         val current = uiState.value as? RealsRootUiState.Ready ?: return
         if (current.home.surface == surface) return
+        // Local notices belong to the surface where they were produced; errors stay because
+        // they describe Home state that still needs recovery.
         val updated = current.copy(
-            home = current.home.copy(surface = surface),
+            home = current.home.copy(surface = surface, homeMessage = null),
         )
         uiState.value = updated
         syncPendingVisualReviewPhotoPrefetch(updated)

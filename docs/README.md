@@ -34,6 +34,8 @@ unresolved items remain open until a later report closes them.
   location parity with Web (commit `dc7bfef`).
 - [profile-session-revalidation-validation.md](profile-session-revalidation-validation.md): profile ownership and
   silent revalidation across session renewal (commit `370b965`, in Spanish).
+- [runtime-parity-ux-audit.md](runtime-parity-ux-audit.md): scoped Home, Activity, account, profile management and
+  login UX audit for ANDROID-RUNTIME-PARITY-01 review R7: fixes, retained behavior and open gaps.
 
 ## Shared backend contract docs
 

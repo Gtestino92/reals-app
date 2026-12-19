@@ -730,6 +730,49 @@ class RealsRootViewModelPasswordResetTest {
     }
 
     @Test
+    fun `change password result keeps Home state installed while it was running`() = runTest(dispatcher) {
+        val authRepository = FakeFirebaseAuthRepository(
+            passwordResetResult = PasswordResetResult.SentOrHandledGenerically,
+            changePasswordResult = ChangePasswordResult.Success,
+        ).apply { changePasswordGate = CompletableDeferred() }
+        val viewModel = viewModel(authRepository)
+        viewModel.setState(RealsRootUiState.Ready(session = TestDomain.session()))
+
+        viewModel.changePassword("current-password", "new-password")
+        runCurrent()
+        val pending = viewModel.uiState.value as RealsRootUiState.Ready
+        assertTrue(pending.changingPassword)
+        // A Home update lands while the password change is suspended.
+        viewModel.setState(pending.copy(home = pending.home.copy(homeMessage = "fresh Home")))
+        authRepository.changePasswordGate!!.complete(Unit)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.Ready
+        assertEquals("fresh Home", state.home.homeMessage)
+        assertFalse(state.changingPassword)
+        assertEquals("Contraseña actualizada.", state.changePasswordMessage)
+    }
+
+    @Test
+    fun `change password result cannot resurrect a replaced session`() = runTest(dispatcher) {
+        val authRepository = FakeFirebaseAuthRepository(
+            passwordResetResult = PasswordResetResult.SentOrHandledGenerically,
+            changePasswordResult = ChangePasswordResult.Success,
+        ).apply { changePasswordGate = CompletableDeferred() }
+        val viewModel = viewModel(authRepository)
+        viewModel.setState(RealsRootUiState.Ready(session = TestDomain.session()))
+
+        viewModel.changePassword("current-password", "new-password")
+        runCurrent()
+        val login = RealsRootUiState.Login(error = "signed out")
+        viewModel.setState(login)
+        authRepository.changePasswordGate!!.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(login, viewModel.uiState.value)
+    }
+
+    @Test
     fun `change password wrong current password shows safe account error`() = runTest(dispatcher) {
         val authRepository = FakeFirebaseAuthRepository(
             passwordResetResult = PasswordResetResult.SentOrHandledGenerically,
@@ -1623,12 +1666,16 @@ class RealsRootViewModelPasswordResetTest {
             newPassword: String,
         ): ChangePasswordResult {
             changePasswordRequests += currentPassword to newPassword
+            changePasswordGate?.await()
             return changePasswordResult
         }
 
         override fun signOut() {
             signOutCalls++
         }
+
+        /** When set, the password change suspends until it completes. */
+        var changePasswordGate: CompletableDeferred<Unit>? = null
     }
 
     private fun authError(reason: AuthFailureReason): ApiError.Auth = ApiError.Auth(
