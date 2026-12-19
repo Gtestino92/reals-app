@@ -55,9 +55,7 @@ import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetSecondChatStatusUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
@@ -484,12 +482,12 @@ class RealsRootViewModelPollingGuardTest {
         viewModel.refreshScheduling(silent = true)
         runCurrent()
 
-        assertEquals(1, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
 
         viewModel.refreshScheduling(silent = false)
         runCurrent()
 
-        assertEquals(1, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
 
         gate.complete(Unit)
         advanceUntilIdle()
@@ -497,7 +495,7 @@ class RealsRootViewModelPollingGuardTest {
         viewModel.refreshScheduling(silent = false)
         advanceUntilIdle()
 
-        assertEquals(2, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(2, api.calls.count { it == "getConnectionSchedulingSnapshot" })
     }
 
     @Test
@@ -590,7 +588,7 @@ class RealsRootViewModelPollingGuardTest {
         viewModel.refreshScheduling(silent = true)
         runCurrent()
 
-        assertEquals(0, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(0, api.calls.count { it == "getConnectionSchedulingSnapshot" })
 
         releaseSubmit.complete(Unit)
         advanceUntilIdle()
@@ -878,12 +876,12 @@ class RealsRootViewModelPollingGuardTest {
         viewModel.openScheduling("connection-1", "match-1", "Alex")
         runCurrent()
 
-        assertEquals(1, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
 
         releaseNegotiation.complete(Unit)
         advanceUntilIdle()
 
-        assertEquals(1, api.calls.count { it == "getConnectionProposals" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
     }
 
     @Test
@@ -958,11 +956,11 @@ class RealsRootViewModelPollingGuardTest {
         assertEquals(false, state.loading)
         assertNull(state.negotiation)
         assertEquals(ApiError.Backend::class, state.error!!::class)
-        assertEquals(0, api.calls.count { it == "getConnectionProposals" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
     }
 
     @Test
-    fun `initial scheduling proposal failure preserves loaded negotiation`() = runTest(dispatcher) {
+    fun `initial scheduling snapshot failure installs no partial scheduling state`() = runTest(dispatcher) {
         val api = FakeRealsApi().apply {
             proposalsResponse = backendErrorResponse(
                 statusCode = 500,
@@ -977,7 +975,8 @@ class RealsRootViewModelPollingGuardTest {
 
         val state = viewModel.uiState.value as RealsRootUiState.Scheduling
         assertEquals(false, state.loading)
-        assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
+        // The snapshot is one transaction: a failing part never yields a partial negotiation view.
+        assertNull(state.negotiation)
         assertEquals(emptyList<Any>(), state.proposals)
         assertEquals(ApiError.Backend::class, state.error!!::class)
     }
@@ -998,7 +997,7 @@ class RealsRootViewModelPollingGuardTest {
         assertEquals("connection-2", state.connectionId)
         assertEquals("match-2", state.matchId)
         assertEquals("Blake", state.partnerName)
-        assertEquals(2, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(2, api.calls.count { it == "getConnectionSchedulingSnapshot" })
     }
 
     private fun viewModel(api: FakeRealsApi): RealsRootViewModel =
@@ -1169,9 +1168,7 @@ internal fun rootViewModelTestDependencies(
                 getPartnerPersonalMessage = GetPartnerPersonalMessageUseCase(matchRepository),
             ),
             scheduling = SchedulingFeatureDependencies(
-                getNegotiation = GetSchedulingNegotiationUseCase(schedulingRepository),
-                getProposals = GetSchedulingProposalsUseCase(schedulingRepository),
-                getAvailability = GetSchedulingAvailabilityUseCase(schedulingRepository),
+                getSnapshot = GetSchedulingSnapshotUseCase(schedulingRepository),
                 submitProposals = SubmitSchedulingProposalsUseCase(schedulingRepository),
                 acceptProposal = AcceptSchedulingProposalUseCase(schedulingRepository),
                 rejectPartnerProposals = RejectPartnerSchedulingProposalsUseCase(schedulingRepository),

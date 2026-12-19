@@ -9,6 +9,11 @@ import com.reals.app.domain.model.SchedulingNegotiation
 internal class SchedulingCoordinator(
     private val dependencies: SchedulingFeatureDependencies,
 ) {
+    /**
+     * Reads the consolidated scheduling snapshot. Negotiation, proposals, availability
+     * and the server clock anchor come from one backend transaction and are installed
+     * together; a failed read keeps the previously installed values unchanged.
+     */
     suspend fun refresh(
         current: RealsRootUiState.Scheduling,
         silent: Boolean,
@@ -20,44 +25,26 @@ internal class SchedulingCoordinator(
             message = if (silent) current.message else null,
         )
 
-        val negotiationResult = dependencies.getNegotiation(current.connectionId)
-        if (negotiationResult is ApiResult.Failure) {
-            return pending.copy(
+        return when (val snapshotResult = dependencies.getSnapshot(current.connectionId)) {
+            is ApiResult.Failure -> pending.copy(
                 loading = false,
                 refreshing = false,
-                error = if (silent) pending.error else negotiationResult.error,
+                error = if (silent) pending.error else snapshotResult.error,
             )
-        }
 
-        val proposalsResult = dependencies.getProposals(current.connectionId)
-        val availabilityResult = dependencies.getAvailability(current.connectionId)
-        val negotiation = (negotiationResult as ApiResult.Success).value
-        val proposals = when (proposalsResult) {
-            is ApiResult.Success -> proposalsResult.value
-            is ApiResult.Failure -> if (current.negotiation?.roundNumber == negotiation.roundNumber) {
-                pending.proposals
-            } else {
-                emptyList()
+            is ApiResult.Success -> {
+                val snapshot = snapshotResult.value
+                pending.copy(
+                    negotiation = snapshot.negotiation,
+                    proposals = snapshot.proposals,
+                    availability = snapshot.availability,
+                    serverClockSnapshot = snapshot.serverClockSnapshot ?: pending.serverClockSnapshot,
+                    loading = false,
+                    refreshing = false,
+                    error = if (silent) pending.error else null,
+                )
             }
         }
-        val availability = when (availabilityResult) {
-            is ApiResult.Success -> availabilityResult.value
-            is ApiResult.Failure -> pending.availability
-        }
-        val error = when {
-            silent -> pending.error
-            proposalsResult is ApiResult.Failure -> proposalsResult.error
-            availabilityResult is ApiResult.Failure -> availabilityResult.error
-            else -> null
-        }
-        return pending.copy(
-            negotiation = negotiation,
-            proposals = proposals,
-            availability = availability,
-            loading = false,
-            refreshing = false,
-            error = error,
-        )
     }
 
     suspend fun submitProposals(

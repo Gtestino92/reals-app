@@ -50,6 +50,7 @@ import com.reals.app.data.dto.ReorderProfilePhotosRequestDto
 import com.reals.app.data.dto.RejectPartnerProposalsRequestDto
 import com.reals.app.data.dto.ScheduleProposalResponseDto
 import com.reals.app.data.dto.SchedulingAvailabilityResponseDto
+import com.reals.app.data.dto.SchedulingSnapshotResponseDto
 import com.reals.app.data.dto.SecondChatAttendanceResponseDto
 import com.reals.app.data.dto.SecondChatCompletionDecisionRequestDto
 import com.reals.app.data.dto.SendMessageRequestDto
@@ -921,6 +922,43 @@ class FakeRealsApi : RealsApi {
         connectionId: String,
     ): Response<ConnectionDismissalResponseDto> =
         record("dismissSecondChatForConnection", authorization, connectionId) { connectionDismissalResponse }
+
+    /** Overrides the scheduling snapshot derived from the per-resource scheduling fakes. */
+    var schedulingSnapshotResponse: Response<SchedulingSnapshotResponseDto>? = null
+    var schedulingSnapshotServerTime: String = "2026-12-19T12:00:00Z"
+
+    override suspend fun getConnectionSchedulingSnapshot(
+        authorization: String,
+        connectionId: String,
+    ): Response<SchedulingSnapshotResponseDto> =
+        record(
+            "getConnectionSchedulingSnapshot",
+            authorization,
+            connectionId,
+            beforeResponse = {
+                beforeGetConnectionNegotiationResponse()
+                beforeGetConnectionSchedulingAvailabilityResponse()
+            },
+        ) { schedulingSnapshotResponse ?: derivedSchedulingSnapshot() }
+
+    /** One transaction: any failing part fails the whole snapshot with that part's error. */
+    private fun derivedSchedulingSnapshot(): Response<SchedulingSnapshotResponseDto> {
+        val parts = listOf(connectionResponse, negotiationResponse, proposalsResponse, schedulingAvailabilityResponse)
+        parts.firstOrNull { !it.isSuccessful }?.let { failed ->
+            val errorBody = failed.errorBody()
+            val bytes = errorBody?.source()?.peek()?.readByteArray() ?: ByteArray(0)
+            return Response.error(failed.code(), bytes.toResponseBody(errorBody?.contentType()))
+        }
+        return Response.success(
+            SchedulingSnapshotResponseDto(
+                connection = connectionResponse.body()!!,
+                negotiation = negotiationResponse.body(),
+                proposals = proposalsResponse.body().orEmpty(),
+                availability = schedulingAvailabilityResponse.body(),
+                serverTime = schedulingSnapshotServerTime,
+            ),
+        )
+    }
 
     override suspend fun getConnectionNegotiation(
         authorization: String,

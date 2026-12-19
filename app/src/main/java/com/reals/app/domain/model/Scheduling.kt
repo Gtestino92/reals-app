@@ -1,5 +1,7 @@
 package com.reals.app.domain.model
 
+import com.reals.app.core.time.ServerClockSnapshot
+
 data class SchedulingConnection(
     val id: String,
     val matchId: String,
@@ -141,3 +143,17 @@ sealed interface ProposalStatus {
         }
     }
 }
+
+/**
+ * Connection, negotiation, proposals and availability read together at [serverTime].
+ * [serverClockSnapshot] pairs that server time with the monotonic receipt time; it is
+ * null only when [serverTime] is malformed, in which case device time remains in use.
+ */
+data class SchedulingSnapshot(
+    val connection: SchedulingConnection,
+    val negotiation: SchedulingNegotiation?,
+    val proposals: List<SchedulingProposal>,
+    val availability: SchedulingAvailability?,
+    val serverTime: String,
+    val serverClockSnapshot: ServerClockSnapshot?,
+)

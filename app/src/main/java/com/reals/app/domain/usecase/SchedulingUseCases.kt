@@ -2,29 +2,15 @@ package com.reals.app.domain.usecase
 
 import com.reals.app.core.network.ApiResult
 import com.reals.app.data.repository.SchedulingRepository
-import com.reals.app.domain.model.SchedulingAvailability
 import com.reals.app.domain.model.SchedulingNegotiation
 import com.reals.app.domain.model.SchedulingProposal
+import com.reals.app.domain.model.SchedulingSnapshot
 
-class GetSchedulingNegotiationUseCase(
+class GetSchedulingSnapshotUseCase(
     private val schedulingRepository: SchedulingRepository,
 ) {
-    suspend operator fun invoke(connectionId: String): ApiResult<SchedulingNegotiation> =
-        schedulingRepository.getNegotiation(connectionId)
-}
-
-class GetSchedulingProposalsUseCase(
-    private val schedulingRepository: SchedulingRepository,
-) {
-    suspend operator fun invoke(connectionId: String): ApiResult<List<SchedulingProposal>> =
-        schedulingRepository.getProposals(connectionId)
-}
-
-class GetSchedulingAvailabilityUseCase(
-    private val schedulingRepository: SchedulingRepository,
-) {
-    suspend operator fun invoke(connectionId: String): ApiResult<SchedulingAvailability> =
-        schedulingRepository.getAvailability(connectionId)
+    suspend operator fun invoke(connectionId: String): ApiResult<SchedulingSnapshot> =
+        schedulingRepository.getSnapshot(connectionId)
 }
 
 class SubmitSchedulingProposalsUseCase(

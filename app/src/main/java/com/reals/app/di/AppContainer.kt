@@ -62,9 +62,7 @@ import com.reals.app.domain.usecase.GetPermanentBanAppealUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
 import com.reals.app.domain.usecase.GetProfileQuestionCatalogUseCase
 import com.reals.app.domain.usecase.GetQueueStatusUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetSecondChatStatusUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
@@ -138,7 +136,7 @@ class AppContainer(context: Context) {
         SharedPreferencesFirstChatUnansweredSuggestionDismissalStore(appContext)
     private val matchRepository = MatchRepository(api, elapsedRealtimeClock, tokenProvider, apiExecutor)
     private val chatRepository = ChatRepository(api, json, tokenProvider, apiExecutor)
-    private val schedulingRepository = SchedulingRepository(api, tokenProvider, apiExecutor)
+    private val schedulingRepository = SchedulingRepository(api, tokenProvider, apiExecutor, elapsedRealtimeClock)
     private val legalRepository = LegalRepository(api, tokenProvider, apiExecutor)
     private val affinityQuestionRepository = AffinityQuestionRepository(api, tokenProvider, apiExecutor)
     private val profileQuestionRepository = ProfileQuestionRepository(api, tokenProvider, apiExecutor)
@@ -213,9 +211,7 @@ class AppContainer(context: Context) {
     val timeoutChatExitRequestUseCase = TimeoutChatExitRequestUseCase(chatRepository)
     val cancelChatUseCase = CancelChatUseCase(chatRepository)
     val safetyCancelChatUseCase = SafetyCancelChatUseCase(chatRepository)
-    val getSchedulingNegotiationUseCase = GetSchedulingNegotiationUseCase(schedulingRepository)
-    val getSchedulingProposalsUseCase = GetSchedulingProposalsUseCase(schedulingRepository)
-    val getSchedulingAvailabilityUseCase = GetSchedulingAvailabilityUseCase(schedulingRepository)
+    val getSchedulingSnapshotUseCase = GetSchedulingSnapshotUseCase(schedulingRepository)
     val submitSchedulingProposalsUseCase = SubmitSchedulingProposalsUseCase(schedulingRepository)
     val acceptSchedulingProposalUseCase = AcceptSchedulingProposalUseCase(schedulingRepository)
     val rejectPartnerSchedulingProposalsUseCase = RejectPartnerSchedulingProposalsUseCase(schedulingRepository)
@@ -323,9 +319,7 @@ class AppContainer(context: Context) {
             getPartnerPersonalMessage = getPartnerPersonalMessageUseCase,
         ),
         scheduling = SchedulingFeatureDependencies(
-            getNegotiation = getSchedulingNegotiationUseCase,
-            getProposals = getSchedulingProposalsUseCase,
-            getAvailability = getSchedulingAvailabilityUseCase,
+            getSnapshot = getSchedulingSnapshotUseCase,
             submitProposals = submitSchedulingProposalsUseCase,
             acceptProposal = acceptSchedulingProposalUseCase,
             rejectPartnerProposals = rejectPartnerSchedulingProposalsUseCase,

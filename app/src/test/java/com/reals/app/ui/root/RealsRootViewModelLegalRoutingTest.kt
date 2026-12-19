@@ -51,9 +51,7 @@ import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
 import com.reals.app.domain.usecase.LeaveQueueUseCase
@@ -521,9 +519,7 @@ class RealsRootViewModelLegalRoutingTest {
                 getPartnerPersonalMessage = GetPartnerPersonalMessageUseCase(matchRepository),
             ),
             scheduling = SchedulingFeatureDependencies(
-                getNegotiation = GetSchedulingNegotiationUseCase(schedulingRepository),
-                getProposals = GetSchedulingProposalsUseCase(schedulingRepository),
-                getAvailability = GetSchedulingAvailabilityUseCase(schedulingRepository),
+                getSnapshot = GetSchedulingSnapshotUseCase(schedulingRepository),
                 submitProposals = SubmitSchedulingProposalsUseCase(schedulingRepository),
                 acceptProposal = AcceptSchedulingProposalUseCase(schedulingRepository),
                 rejectPartnerProposals = RejectPartnerSchedulingProposalsUseCase(schedulingRepository),

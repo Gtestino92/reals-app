@@ -395,11 +395,13 @@ Current Android correction:
 - Selected proposal slots are revalidated as device time advances, and expired selected slots block submission until
   the user removes or replaces them.
 
+- Android reads `GET /api/connections/{connectionId}/scheduling-snapshot` (ANDROID-RUNTIME-PARITY-01 D). Its
+  `serverTime` is stored with the monotonic receipt time (`ServerClockSnapshot`), and the scheduling screen derives
+  "now" from that estimate for deadline, slot and proposal validation once a snapshot has loaded.
+
 Remaining production limitation:
-- Future/past validation still depends on the correctness of the Android device or emulator wall clock.
-- Backend `b7c359d` now offers `GET /api/connections/{connectionId}/scheduling-snapshot`, which returns scheduling
-  state with `serverTime` from one transaction. Android has not adopted it (see
-  [backend-contract-notes.md](backend-contract-notes.md#contract-changes-not-yet-implemented-in-android)).
+- Until the first snapshot loads, or if its `serverTime` is malformed, the screen falls back to device wall-clock time.
+- The estimate trails backend time by up to the response latency. Clock skew is not logged or surfaced.
 
 Recommended production hardening:
 - Scheduling/negotiation responses should expose an authoritative `serverTime`, or the networking layer should

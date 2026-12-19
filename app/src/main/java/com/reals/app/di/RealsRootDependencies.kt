@@ -43,9 +43,7 @@ import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetPermanentBanAppeal
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
 import com.reals.app.domain.usecase.GetProfileQuestionCatalogUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetSecondChatStatusUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
@@ -209,9 +207,7 @@ data class VisualApprovalFeatureDependencies(
 )
 
 data class SchedulingFeatureDependencies(
-    val getNegotiation: GetSchedulingNegotiationUseCase,
-    val getProposals: GetSchedulingProposalsUseCase,
-    val getAvailability: GetSchedulingAvailabilityUseCase,
+    val getSnapshot: GetSchedulingSnapshotUseCase,
     val submitProposals: SubmitSchedulingProposalsUseCase,
     val acceptProposal: AcceptSchedulingProposalUseCase,
     val rejectPartnerProposals: RejectPartnerSchedulingProposalsUseCase,

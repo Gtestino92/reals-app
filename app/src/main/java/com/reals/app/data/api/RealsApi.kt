@@ -5,6 +5,7 @@ import com.reals.app.data.dto.AffinityAnswersResponseDto
 import com.reals.app.data.dto.AffinityQuestionCatalogResponseDto
 import com.reals.app.data.dto.BootstrapResponseDto
 import com.reals.app.data.dto.HomeSnapshotResponseDto
+import com.reals.app.data.dto.SchedulingSnapshotResponseDto
 import com.reals.app.data.dto.BanAppealResponseDto
 import com.reals.app.data.dto.ChatDecisionRequestDto
 import com.reals.app.data.dto.ChatExitOutcomeResponseDto
@@ -529,6 +530,12 @@ interface RealsApi {
         @Header("Authorization") authorization: String,
         @Path("connectionId") connectionId: String,
     ): Response<List<ScheduleProposalResponseDto>>
+
+    @GET("api/connections/{connectionId}/scheduling-snapshot")
+    suspend fun getConnectionSchedulingSnapshot(
+        @Header("Authorization") authorization: String,
+        @Path("connectionId") connectionId: String,
+    ): Response<SchedulingSnapshotResponseDto>
 
     @GET("api/connections/{connectionId}/scheduling-availability")
     suspend fun getConnectionSchedulingAvailability(

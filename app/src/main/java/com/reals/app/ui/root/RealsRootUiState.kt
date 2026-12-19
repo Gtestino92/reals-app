@@ -240,6 +240,8 @@ sealed interface RealsRootUiState {
         val negotiation: SchedulingNegotiation? = null,
         val proposals: List<SchedulingProposal> = emptyList(),
         val availability: SchedulingAvailability? = null,
+        /** Backend clock from the snapshot that produced the fields above, installed with them. */
+        val serverClockSnapshot: ServerClockSnapshot? = null,
         val error: ApiError? = null,
         val message: String? = null,
     ) : RealsRootUiState

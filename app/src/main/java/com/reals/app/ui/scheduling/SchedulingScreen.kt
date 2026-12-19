@@ -1,5 +1,6 @@
 package com.reals.app.ui.scheduling
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.reals.app.core.time.ServerClockSnapshot
 import com.reals.app.BuildConfig
 import com.reals.app.core.network.ApiError
 import com.reals.app.core.network.BackendErrorCode
@@ -91,6 +93,7 @@ fun SchedulingScreen(
     error: ApiError?,
     message: String?,
     onRefresh: () -> Unit,
+    serverClockSnapshot: ServerClockSnapshot? = null,
     onSubmitProposals: (List<String>) -> Unit,
     onAcceptProposal: (String) -> Unit,
     onRejectPartnerProposals: () -> Unit,
@@ -109,7 +112,12 @@ fun SchedulingScreen(
     val stage = roundState.stage
     val myPendingProposals = roundState.myPendingProposals
     val partnerPendingProposals = roundState.partnerPendingProposals
-    var nowMillis by rememberSaveable(connectionId) { mutableStateOf(System.currentTimeMillis()) }
+    // Backend time estimated from the snapshot clock; device time only until one is available.
+    val currentNowMillis = {
+        serverClockSnapshot?.estimatedServerTimeEpochMillis(SystemClock.elapsedRealtime())
+            ?: System.currentTimeMillis()
+    }
+    var nowMillis by rememberSaveable(connectionId) { mutableStateOf(currentNowMillis()) }
     val draftScope = schedulingProposalDraftScope(connectionId, negotiation?.roundNumber)
     var selectedProposalDraft by rememberSaveable(draftScope.connectionId, draftScope.roundNumber) {
         mutableStateOf(emptyList<String>())
@@ -128,15 +136,16 @@ fun SchedulingScreen(
         }
     }
 
-    LaunchedEffect(negotiation?.schedulingExpiresAt) {
+    LaunchedEffect(negotiation?.schedulingExpiresAt, serverClockSnapshot) {
+        nowMillis = currentNowMillis()
         while (
             negotiation?.schedulingExpiresAt != null &&
-            !schedulingLifecycleUiState(negotiation.schedulingExpiresAt).expired
+            !schedulingLifecycleUiState(negotiation.schedulingExpiresAt, currentNowMillis()).expired
         ) {
             delay(1.seconds)
-            nowMillis = System.currentTimeMillis()
+            nowMillis = currentNowMillis()
         }
-        nowMillis = System.currentTimeMillis()
+        nowMillis = currentNowMillis()
     }
 
     LaunchedEffect(lifecycle.expired) {

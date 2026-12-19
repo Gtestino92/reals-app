@@ -1,9 +1,12 @@
 package com.reals.app.data.mapper
 
+import com.reals.app.core.time.ServerClockSnapshot
+import com.reals.app.core.time.backendInstantOrNull
 import com.reals.app.data.dto.ConnectionResponseDto
 import com.reals.app.data.dto.NegotiationResponseDto
 import com.reals.app.data.dto.ScheduleProposalResponseDto
 import com.reals.app.data.dto.SchedulingAvailabilityResponseDto
+import com.reals.app.data.dto.SchedulingSnapshotResponseDto
 import com.reals.app.domain.model.ConnectionState
 import com.reals.app.domain.model.NegotiationStatus
 import com.reals.app.domain.model.ProposalStatus
@@ -11,6 +14,7 @@ import com.reals.app.domain.model.SchedulingAvailability
 import com.reals.app.domain.model.SchedulingConnection
 import com.reals.app.domain.model.SchedulingNegotiation
 import com.reals.app.domain.model.SchedulingProposal
+import com.reals.app.domain.model.SchedulingSnapshot
 import com.reals.app.domain.model.SchedulingUnavailableWindow
 
 fun ConnectionResponseDto.toDomain(): SchedulingConnection = SchedulingConnection(
@@ -57,4 +61,18 @@ fun SchedulingAvailabilityResponseDto.toDomain(): SchedulingAvailability = Sched
         )
     },
     serverTime = serverTime,
+)
+
+fun SchedulingSnapshotResponseDto.toDomain(receivedAtElapsedRealtimeMillis: Long): SchedulingSnapshot = SchedulingSnapshot(
+    connection = connection.toDomain(),
+    negotiation = negotiation?.toDomain(),
+    proposals = proposals.map { it.toDomain() },
+    availability = availability?.toDomain(),
+    serverTime = serverTime,
+    serverClockSnapshot = backendInstantOrNull(serverTime)?.let { instant ->
+        ServerClockSnapshot(
+            serverTimeEpochMillis = instant.toEpochMilli(),
+            receivedAtElapsedRealtimeMillis = receivedAtElapsedRealtimeMillis,
+        )
+    },
 )

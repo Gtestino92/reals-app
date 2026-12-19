@@ -559,6 +559,7 @@ fun RealsApp(
                 negotiation = current.negotiation,
                 proposals = current.proposals,
                 availability = current.availability,
+                serverClockSnapshot = current.serverClockSnapshot,
                 currentUserId = current.session.user.id,
                 error = current.error,
                 message = current.message,

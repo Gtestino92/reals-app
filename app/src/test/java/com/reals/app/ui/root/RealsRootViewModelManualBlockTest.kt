@@ -102,8 +102,7 @@ class RealsRootViewModelManualBlockTest {
         viewModel.refreshScheduling(silent = true)
         advanceUntilIdle()
 
-        assertFalse(api.calls.contains("getConnectionNegotiation"))
-        assertFalse(api.calls.contains("getConnectionProposals"))
+        assertFalse(api.calls.contains("getConnectionSchedulingSnapshot"))
     }
 
     @Test

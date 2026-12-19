@@ -9,9 +9,9 @@ import com.reals.app.di.SchedulingFeatureDependencies
 import com.reals.app.data.mapper.toDomain
 import com.reals.app.domain.model.NegotiationStatus
 import com.reals.app.domain.usecase.AcceptSchedulingProposalUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
+import com.reals.app.core.time.ServerClockSnapshot
+import com.reals.app.data.dto.SchedulingSnapshotResponseDto
 import com.reals.app.domain.usecase.RejectPartnerSchedulingProposalsUseCase
 import com.reals.app.domain.usecase.SubmitSchedulingProposalsUseCase
 import com.reals.app.data.repository.SchedulingRepository
@@ -73,12 +73,12 @@ class SchedulingCoordinatorTest {
         assertEquals(false, state.loading)
         assertEquals(false, state.refreshing)
         assertEquals(null, state.negotiation)
-        assertEquals(listOf("getConnectionNegotiation"), api.calls)
+        assertEquals(listOf("getConnectionSchedulingSnapshot"), api.calls)
         assertEquals(ApiError.Backend::class, state.error!!::class)
     }
 
     @Test
-    fun `initial scheduling refresh proposal failure preserves loaded negotiation`() = runBlocking {
+    fun `initial scheduling snapshot failure installs no partial negotiation view`() = runBlocking {
         api.proposalsResponse = backendErrorResponse(
             statusCode = 500,
             code = "SCHEDULING_PROPOSALS_UNAVAILABLE",
@@ -94,10 +94,11 @@ class SchedulingCoordinatorTest {
 
         assertEquals(false, state.loading)
         assertEquals(false, state.refreshing)
-        assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
+        assertEquals(null, state.negotiation)
         assertEquals(emptyList<Any>(), state.proposals)
-        assertEquals(60L, state.availability?.conflictWindowMinutes)
+        assertEquals(null, state.availability)
         assertEquals(ApiError.Backend::class, state.error!!::class)
+        assertEquals(listOf("getConnectionSchedulingSnapshot"), api.calls)
     }
 
     @Test
@@ -119,9 +120,46 @@ class SchedulingCoordinatorTest {
         assertEquals(false, state.loading)
         assertEquals(false, state.refreshing)
         assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
-        assertEquals(1, state.proposals.size)
+        // One transaction: no part of the failed snapshot (such as fresh proposals) is installed.
+        assertEquals(emptyList<Any>(), state.proposals)
         assertEquals(priorAvailability, state.availability)
         assertEquals(ApiError.Backend::class, state.error!!::class)
+    }
+
+    @Test
+    fun `scheduling pending snapshot installs empty scheduling data without error`() = runBlocking {
+        api.schedulingSnapshotResponse = Response.success(
+            SchedulingSnapshotResponseDto(
+                connection = TestDtos.connection(),
+                negotiation = null,
+                proposals = emptyList(),
+                availability = null,
+                serverTime = "2026-12-19T12:00:00Z",
+            ),
+        )
+
+        val state = coordinator.refresh(baseState().copy(loading = true, negotiation = null), silent = false)
+
+        assertEquals(false, state.loading)
+        assertEquals(null, state.negotiation)
+        assertEquals(emptyList<Any>(), state.proposals)
+        assertEquals(null, state.error)
+        assertEquals(1_797_681_600_000L, state.serverClockSnapshot?.serverTimeEpochMillis)
+    }
+
+    @Test
+    fun `failed or clockless refresh keeps the previously installed server clock`() = runBlocking {
+        val prior = ServerClockSnapshot(serverTimeEpochMillis = 1_000L, receivedAtElapsedRealtimeMillis = 10L)
+        api.schedulingAvailabilityResponse = backendErrorResponse(statusCode = 503, code = "UNAVAILABLE")
+
+        val failed = coordinator.refresh(baseState().copy(serverClockSnapshot = prior), silent = true)
+        assertEquals(prior, failed.serverClockSnapshot)
+
+        api.schedulingAvailabilityResponse = Response.success(TestDtos.schedulingAvailability())
+        api.schedulingSnapshotServerTime = "not-a-time"
+        val clockless = coordinator.refresh(baseState().copy(serverClockSnapshot = prior), silent = true)
+        assertEquals(prior, clockless.serverClockSnapshot)
+        assertEquals(NegotiationStatus.Pending, clockless.negotiation?.status)
     }
 
     @Test
@@ -227,9 +265,7 @@ class SchedulingCoordinatorTest {
         assertEquals(
             listOf(
                 "submitConnectionProposals",
-                "getConnectionNegotiation",
-                "getConnectionProposals",
-                "getConnectionSchedulingAvailability",
+                "getConnectionSchedulingSnapshot",
             ),
             api.calls,
         )
@@ -465,9 +501,7 @@ class SchedulingCoordinatorTest {
         assertEquals(
             listOf(
                 "rejectConnectionPartnerProposals",
-                "getConnectionNegotiation",
-                "getConnectionProposals",
-                "getConnectionSchedulingAvailability",
+                "getConnectionSchedulingSnapshot",
             ),
             api.calls,
         )
@@ -540,9 +574,7 @@ class SchedulingCoordinatorTest {
     private fun schedulingDependencies(api: FakeRealsApi): SchedulingFeatureDependencies {
         val repository = SchedulingRepository(api, FakeAuthTokenProvider(), testApiExecutor())
         return SchedulingFeatureDependencies(
-            getNegotiation = GetSchedulingNegotiationUseCase(repository),
-            getProposals = GetSchedulingProposalsUseCase(repository),
-            getAvailability = GetSchedulingAvailabilityUseCase(repository),
+            getSnapshot = GetSchedulingSnapshotUseCase(repository),
             submitProposals = SubmitSchedulingProposalsUseCase(repository),
             acceptProposal = AcceptSchedulingProposalUseCase(repository),
             rejectPartnerProposals = RejectPartnerSchedulingProposalsUseCase(repository),
