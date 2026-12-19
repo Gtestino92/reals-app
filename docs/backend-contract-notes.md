@@ -4,7 +4,8 @@
 This file holds Android-owned notes about that contract: Android product guidance that previously lived only in the
 Android copy of the shared docs, and the list of backend contract changes Android has not adopted yet.
 
-Snapshot: backend `b7c359d451c33ce1c2c2348cf9185dd7498cd381`, Android `83e4ef7fdf9a3cbe8ad38ed56b321b00047923d1`.
+Snapshot: backend `cf91fadf9a6ad52bda0e43e7cd396a38e28fbd44`, Android `ede7e793fb09a2fd5205fe6554406897ae32a5d7`
+(mirror refreshed by ANDROID-RUNTIME-PARITY-01; the historical sections below still cite `b7c359d` where relevant).
 Refresh this file whenever the mirror is updated.
 
 ## Android-only material moved out of the shared docs
@@ -55,5 +56,8 @@ through every call site.
 | First-chat terminal precedence (ordinary exit actions return `CHAT_ABANDONED`/`CHAT_EXPIRED` once due) | UNVERIFIED: error codes are already mapped; no behavior audit was done. |
 | Production photo minimum (prod defaults to 4 required photos, maximum stays 9) | UNVERIFIED: Android renders backend activation results; no audit of hardcoded copy. |
 | Blocked-pair audio filtering in history and `409 USER_PAIR_BLOCKED` on stale pages | Partially implemented: `USER_PAIR_BLOCKED` and the audio-access header are handled; filtered pagination was not re-audited. |
+| Phone verification (`/api/me/phone-verification/**`, Firebase and DEV Telegram attempts) and the required `phoneVerified` boolean on owner profile, bootstrap profile, first-chat partner, Home partner summaries and visual profile | Not implemented (out of scope for runtime parity). Android ignores unknown JSON keys (`AppContainer` `ignoreUnknownKeys = true`), so the new required field is tolerated without a DTO change. |
+| Optional matchmaking preferences (`GET`/`PUT /api/me/matchmaking-preferences`, verified-phone ranking preference) | Not implemented. |
+| Profile favorite song (`/api/me/profile/favorite-song`, `/search`, `/resolve`), `favoriteSong` on visual profile and First Chat | Not implemented: no endpoints or DTO fields; the fields are omitted/ignored. |
 
 Implementing any of these is product/engineering work for a separate task with its own parity and mutation review.

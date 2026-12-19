@@ -479,6 +479,16 @@ Chats can end through approval/normal completion, timeout, inactivity abandonmen
 - After recovery expires, finalization locks and revalidates the user, then deletes or confirms absence of the Firebase Auth identity before replacing the local email and releasing the local Firebase UID.
 - Finalization coordinates external identity deletion and local identifier release; it remains distinct from a broader product-data purge.
 - Post-recovery retention, purge and anonymization policy is tracked in `docs/data-retention.md`.
+- A verified phone association (`phone_verifications`) stays reserved during the recovery window and survives reactivation; deletion closes open phone verification attempts; finalization deletes the association and attempts, releasing the number.
+
+## Phone Verification
+
+- Optional owner-only phone possession verification (`../phone-verification.md`); not an authentication method and not a matchmaking requirement.
+- `phone_verifications`: at most one per user and one user per keyed number digest (shared-contact HMAC identifier); stores provider `FIREBASE` or `TELEGRAM`, country, last two digits and `verified_at`; no plaintext number. Never expires automatically.
+- The optional public badge and active Match bonus derive from the current, compatible association. Effective Match capacity is `min(reliabilityCapacity.match.max, existingMatchCap + applicableBonus)` for a bonus recipient, including when reliability scoring uses its disabled baseline. A replacement preserves the benefits. Removal releases no engagement locks and changes only future admissions. Connection and visual advancement caps are independent.
+- `phone_verification_attempts`: short-lived, bound to the owner and proof provider; Telegram reserves one code exchange per attempt. Its optional intended digest is null only when the start body is empty. A number-bound attempt always requires digest equality. Both providers confer identical badge, capacity and ranking eligibility. Telegram verifies the phone association on the Telegram account without requiring current SIM possession. Terminal outcomes `COMPLETED`, `SUPERSEDED`, `REMOVED`, `ACCOUNT_DELETED`; at most one open per user; usable while `now < expires_at`.
+- `phone_verification_proof_events`: consumed provider sign-in events (replay guard), retained only while still acceptable.
+- `phone_verification_key_state`: single HMAC key version shared by every association; a mismatch with configuration fails closed.
 
 ## Match Filtering And Compatibility
 
@@ -513,3 +523,14 @@ The current matching selector expects scores normalized from `0.0` to `1.0`. Env
 ## User blocks
 
 `UserBlock` persists a durable directional action while product exclusion is pair-wide. Block creation preserves the first source, is idempotent and pair-serialized, and has no automatic expiration or unblock operation. Every command contains stale active state across all matches and connections for the pair. Manual blocks create no report, penalty, reliability event, visual decision, or chat exit request.
+
+## Account matchmaking preferences
+
+An account can privately opt into prioritizing verified partners regardless of its own verification.
+Absence means false. Each satisfied participant preference adds a soft weight to an eligible pair in
+ACTIVE probabilistic ranking. Phone verification remains optional for joining and interacting.
+Recovery preserves the setting and finalization purges it.
+
+## Favorite song
+
+A profile owns up to one validated public music video. A mutation takes the user lock then the profile lock. Save snapshots the profile's song revision, validates outside the transaction, then rechecks eligibility and revision under the same lock order. Removal advances the revision even for an empty selection. Maintenance compares the selection revision before replacing or removing metadata. Only validated category 10 public processed videos without known age restrictions or live/upcoming status and with duration from 30 through 1500 seconds inclusive qualify. Channel titles identify upload channels.
