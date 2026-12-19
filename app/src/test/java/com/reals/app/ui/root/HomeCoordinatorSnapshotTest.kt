@@ -189,6 +189,125 @@ class HomeCoordinatorSnapshotTest {
         )
     }
 
+    @Test
+    fun `profile management return reuses the retained Home after one unchanged status read`() = runTest {
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 7, serverTime = T))
+        }
+        val start = readyWith(version = 7).copy(editingActiveProfile = true)
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.closeProfileManagementWithHomeReload(start)
+        runCurrent()
+        // Search stays disabled while the return is verified; retained content stays visible.
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(listOf("getHomeStatus"), api.calls)
+        assertEquals(false, ready.editingActiveProfile)
+        assertEquals(false, ready.home.homeLoading)
+        assertSame(start.home.homeState, ready.home.homeState)
+        assertEquals(7L, ready.home.homeStatusVersion)
+    }
+
+    @Test
+    fun `profile management return keeps Search disabled until the status read completes`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 7, serverTime = T))
+            beforeGetHomeStatusResponse = { gate.await() }
+        }
+        val start = readyWith(version = 7).copy(editingActiveProfile = true)
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.closeProfileManagementWithHomeReload(start)
+        runCurrent()
+        val pending = state.value as RealsRootUiState.Ready
+        assertTrue(pending.home.homeLoading)
+        assertSame(start.home.screenModel, pending.home.screenModel)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(false, (state.value as RealsRootUiState.Ready).home.homeLoading)
+    }
+
+    @Test
+    fun `profile management return reads the full Home when the status is not provably current`() = runTest {
+        val cases = listOf(
+            TestDtos.homeStatus(version = 8, serverTime = T),
+            TestDtos.homeStatus(version = 7, dirty = true, serverTime = T),
+            TestDtos.homeStatus(version = 7, nextRefreshAt = T, serverTime = T),
+        )
+        for (status in cases) {
+            val api = FakeRealsApi().apply {
+                homeStatusResponse = Response.success(status)
+                homeResponse = Response.success(emptyHomeDto())
+            }
+            val start = readyWith(version = 7).copy(editingActiveProfile = true)
+            val state = MutableStateFlow<RealsRootUiState>(start)
+            val coordinator = coordinator(api, state, this)
+
+            coordinator.closeProfileManagementWithHomeReload(start)
+            advanceUntilIdle()
+
+            assertEquals(status.toString(), listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
+            assertEquals(false, (state.value as RealsRootUiState.Ready).editingActiveProfile)
+        }
+    }
+
+    @Test
+    fun `profile management return reads the full Home after a remembered boundary or failed status`() = runTest {
+        val boundaryApi = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 7, serverTime = T_PLUS_60))
+            homeResponse = Response.success(emptyHomeDto())
+        }
+        val start = readyWith(version = 7).let {
+            it.copy(editingActiveProfile = true, home = it.home.copy(homeRefreshBoundary = T_PLUS_60))
+        }
+        val boundaryState = MutableStateFlow<RealsRootUiState>(start)
+        coordinator(boundaryApi, boundaryState, this).closeProfileManagementWithHomeReload(start)
+        advanceUntilIdle()
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), boundaryApi.calls)
+
+        val failedApi = FakeRealsApi().apply {
+            homeStatusResponse = com.reals.app.testutil.backendErrorResponse(500, "SERVER_ERROR", "failed")
+            homeResponse = Response.success(emptyHomeDto())
+        }
+        val failedStart = readyWith(version = 7).copy(editingActiveProfile = true)
+        val failedState = MutableStateFlow<RealsRootUiState>(failedStart)
+        coordinator(failedApi, failedState, this).closeProfileManagementWithHomeReload(failedStart)
+        advanceUntilIdle()
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), failedApi.calls)
+        assertEquals(false, (failedState.value as RealsRootUiState.Ready).editingActiveProfile)
+    }
+
+    @Test
+    fun `profile management return skips reuse for pending actions or a failed profile write`() = runTest {
+        val withPendingAction = readyWith(version = 7).let {
+            val home = it.home.homeState!!.copy(pendingActions = TestDtos.home().toDomain().pendingActions)
+            it.copy(editingActiveProfile = true, home = it.home.copy(homeState = home))
+        }
+        val withFailedWrite = readyWith(version = 7).copy(
+            editingActiveProfile = true,
+            profileOp = ProfileManagementState(
+                profileUpdateError = com.reals.app.core.network.ApiError.Network("offline"),
+            ),
+        )
+        for (start in listOf(withPendingAction, withFailedWrite)) {
+            val api = FakeRealsApi().apply {
+                homeStatusResponse = Response.success(TestDtos.homeStatus(version = 7, serverTime = T))
+                homeResponse = Response.success(emptyHomeDto())
+            }
+            val state = MutableStateFlow<RealsRootUiState>(start)
+            coordinator(api, state, this).closeProfileManagementWithHomeReload(start)
+            advanceUntilIdle()
+
+            assertEquals(listOf("getHomeSnapshot"), api.calls)
+        }
+    }
+
     private fun emptyHomeDto() = TestDtos.home().copy(
         pendingActions = emptyList(),
         nextSteps = emptyList(),

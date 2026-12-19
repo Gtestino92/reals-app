@@ -417,6 +417,12 @@ internal class HomeCoordinator(
         }
     }
 
+    /**
+     * Returns from profile management to Home. Search stays disabled (homeLoading) while
+     * the return is verified. A retained same-owner Home is reused after one status read
+     * when it is provably current (see [canReuseRetainedHomeAfterProfileManagement] and
+     * [HomeStatus.confirmsRetainedHome]); otherwise the full snapshot is read.
+     */
     fun closeProfileManagementWithHomeReload(current: RealsRootUiState.Ready) {
         if (current.session.profileSnapshot !is com.reals.app.domain.model.ProfileSnapshot.Found) return
 
@@ -430,6 +436,27 @@ internal class HomeCoordinator(
                 ),
             )
             uiState.value = loading
+
+            if (loading.canReuseRetainedHomeAfterProfileManagement()) {
+                val status = (dependencies.getHomeStatus() as? ApiResult.Success)?.value
+                val latest = uiState.value as? RealsRootUiState.Ready
+                if (
+                    status != null &&
+                    latest != null &&
+                    latest.isUnchangedHomeReturnOf(loading) &&
+                    status.confirmsRetainedHome(latest.home)
+                ) {
+                    routeFromHomeScreenModel(
+                        ready = latest.copy(
+                            editingActiveProfile = false,
+                            profileManagementDestination = null,
+                            home = latest.home.copy(homeLoading = false),
+                        ),
+                        autoNavigateEngagements = false,
+                    )
+                    return@launch
+                }
+            }
 
             when (val homeResult = readSettledHomeSnapshot { dependencies.getHomeSnapshot() }) {
                 is ApiResult.Success -> {
@@ -784,6 +811,52 @@ private fun RealsRootUiState.Ready.withoutStaleHomeForKnownDraftProfile(): Reals
         ),
     )
 }
+
+/**
+ * Mirrors the Web return-from-management rule: only an ACTIVE, clean, settled Home with
+ * no pending actions or next steps (their partner names are unversioned), whose profile
+ * status agrees with the session, and with no profile or photo write in flight or failed
+ * (a failure may be an uncertain write) can skip the full read. Profile and match-filter
+ * updates do not bump the Home version; activation and photo demotion do.
+ */
+private fun RealsRootUiState.Ready.canReuseRetainedHomeAfterProfileManagement(): Boolean {
+    val home = home.homeState ?: return false
+    val sessionStatus = (session.profileSnapshot as? ProfileSnapshot.Found)?.profile?.status
+    return this.home.homeStatusVersion != null &&
+        this.home.screenModel != null &&
+        this.home.homeError == null &&
+        home.profileStatus == ProfileStatus.Active &&
+        sessionStatus == ProfileStatus.Active &&
+        !home.matchmaking.inQueue &&
+        home.pendingActions.isEmpty() &&
+        home.nextSteps.isEmpty() &&
+        !profileOp.updatingProfile &&
+        !profileOp.updatingMatchFilters &&
+        !profileOp.activatingProfile &&
+        profileOp.profileUpdateError == null &&
+        profileOp.matchFiltersError == null &&
+        profileOp.profileActivationError == null &&
+        !photos.addingPhoto &&
+        !photos.reorderingPhotos &&
+        photos.photoActionError == null &&
+        photos.photoReorderError == null
+}
+
+/** No other Home installation, owner change or navigation happened during the return read. */
+private fun RealsRootUiState.Ready.isUnchangedHomeReturnOf(started: RealsRootUiState.Ready): Boolean =
+    session.user.id == started.session.user.id &&
+        editingActiveProfile &&
+        home.homeLoading &&
+        home.homeState === started.home.homeState &&
+        home.homeStatusVersion == started.home.homeStatusVersion &&
+        home.homeRefreshBoundary == started.home.homeRefreshBoundary
+
+/** The retained Home is still current: same version, clean, and before every known boundary. */
+private fun HomeStatus.confirmsRetainedHome(home: HomeUiState): Boolean =
+    version == home.homeStatusVersion &&
+        !dirty &&
+        !isHomeWakeUpDue() &&
+        !reachesBoundary(home.homeRefreshBoundary)
 
 /** A foreground Home load or queue mutation owns Home state; silent polling must not race it. */
 private fun HomeUiState.hasForegroundHomeWork(): Boolean =

@@ -100,7 +100,7 @@ Acceptance criteria:
 ## 3. Polling strategy after push notifications
 
 Current behavior:
-- Home silent polling uses `GET /api/me/home/status` and fetches full `GET /api/me/home` only when the status version changes or Home is dirty.
+- Home silent polling uses `GET /api/me/home/status` and reads the full `GET /api/me/home/snapshot` only when the status version changes, Home is dirty, or backend time reaches the status marker or a remembered boundary. Returning from profile management reuses the retained Home after one such status check when it is provably current.
 - Full `GET /api/me/home` remains the Android source of truth for Home rendering, routing, explicit refreshes and notification taps.
 - `GET /api/me/home/pending` is wired in the Android data/domain layer but is not the primary routing source.
 - Chat, scheduling and second-chat availability use polling.

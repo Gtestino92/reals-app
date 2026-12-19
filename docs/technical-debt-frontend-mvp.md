@@ -49,7 +49,7 @@ Acceptance criteria:
 
 MVP decision:
 - Keep Home status polling and chat/scheduling polling as the pre-notification fallback behavior.
-- Android uses `GET /api/me/home/status` for silent Home polling and keeps `GET /api/me/home` as the source of truth for full Home rendering and routing.
+- Android uses `GET /api/me/home/status` for silent Home polling and keeps `GET /api/me/home/snapshot` as the source of truth for full Home rendering and routing.
 - `GET /api/me/home/pending` is wired for lightweight pending state but is not the primary Android routing source.
 - Push notifications are not required for MVP.
 - Polling remains a temporary frontend/backend strategy for MVP validation.
