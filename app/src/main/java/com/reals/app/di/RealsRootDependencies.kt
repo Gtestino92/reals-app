@@ -34,6 +34,7 @@ import com.reals.app.domain.usecase.GetHomeStatusUseCase
 import com.reals.app.domain.usecase.GetHomeUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetMyAffinityAnswersUseCase
 import com.reals.app.domain.usecase.GetNotificationPreferences
@@ -106,6 +107,7 @@ data class SessionFeatureDependencies(
     val clearLocalSession: ClearLocalSessionUseCase,
     val provisionAndLoadProfile: ProvisionAndLoadProfileUseCase,
     val getMe: GetMeUseCase,
+    val getBootstrap: GetBootstrapUseCase,
     val getPermanentBanAppeal: GetPermanentBanAppeal =
         GetPermanentBanAppeal { ApiResult.Failure(ApiError.Unexpected("Permanent ban appeal unavailable.")) },
     val submitPermanentBanAppeal: SubmitPermanentBanAppeal =

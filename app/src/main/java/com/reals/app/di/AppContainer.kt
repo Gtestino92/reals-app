@@ -52,6 +52,7 @@ import com.reals.app.domain.usecase.GetHomeStatusUseCase
 import com.reals.app.domain.usecase.GetHomeUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetNotificationPreferencesUseCase
 import com.reals.app.domain.usecase.GetMyAffinityAnswersUseCase
@@ -151,6 +152,7 @@ class AppContainer(context: Context) {
     val getCountriesUseCase = GetCountriesUseCase(profileRepository)
     val updateMatchFiltersUseCase = UpdateMatchFiltersUseCase(profileRepository)
     val getMeUseCase = GetMeUseCase(meRepository)
+    val getBootstrapUseCase = GetBootstrapUseCase(meRepository)
     val getHomeUseCase = GetHomeUseCase(meRepository)
     val getHomeStatusUseCase = GetHomeStatusUseCase(meRepository)
     val getHomePendingUseCase = GetHomePendingUseCase(meRepository)
@@ -235,6 +237,7 @@ class AppContainer(context: Context) {
             clearLocalSession = clearLocalSessionUseCase,
             provisionAndLoadProfile = provisionAndLoadProfileUseCase,
             getMe = getMeUseCase,
+            getBootstrap = getBootstrapUseCase,
             getPermanentBanAppeal = getPermanentBanAppealUseCase,
             submitPermanentBanAppeal = submitPermanentBanAppealUseCase,
             pushTokenRegistrationService = pushTokenRegistrationService,

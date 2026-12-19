@@ -47,6 +47,7 @@ import com.reals.app.domain.usecase.GetHomeStatusUseCase
 import com.reals.app.domain.usecase.GetHomeUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
@@ -112,6 +113,53 @@ class RealsRootViewModelLegalRoutingTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `active profile startup reads bootstrap profile and home only`() = runTest(dispatcher) {
+        val api = FakeRealsApi().apply {
+            legalStatusResponse = Response.success(TestDtos.legalStatus(requirementsSatisfied = true))
+            homeResponse = Response.success(emptyHome())
+        }
+        val viewModel = viewModel(api)
+        runCurrent()
+        viewModel.setState(RealsRootUiState.Login())
+
+        viewModel.signIn("user@example.com", "password")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
+        assertEquals(
+            listOf("getBootstrap", "getMyProfile", "getHome"),
+            api.calls.filterNot { it == "registerPushToken" },
+        )
+    }
+
+    @Test
+    fun `unsatisfied legal startup uses the bootstrap sample and rereads only after the action`() = runTest(dispatcher) {
+        val api = FakeRealsApi().apply {
+            configureUnsatisfiedLegal()
+            homeResponse = Response.success(emptyHome())
+        }
+        val viewModel = viewModel(api)
+        runCurrent()
+        viewModel.setState(RealsRootUiState.Login())
+
+        viewModel.signIn("user@example.com", "password")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is RealsRootUiState.LegalRequirements)
+        assertEquals(listOf("getBootstrap", "getMyProfile"), api.calls.filterNot { it == "registerPushToken" })
+
+        api.legalStatusResponse = Response.success(TestDtos.legalStatus(requirementsSatisfied = true))
+        viewModel.recordLegalDocumentAction("TERMS_OF_USE:2026-07-01")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
+        assertEquals(
+            listOf("getBootstrap", "getMyProfile", "recordMyLegalDocumentAction", "getMyLegalStatus", "getHome"),
+            api.calls.filterNot { it == "registerPushToken" },
+        )
     }
 
     @Test
@@ -392,6 +440,7 @@ class RealsRootViewModelLegalRoutingTest {
                 ),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 pushTokenRegistrationService = PushTokenRegistrationService(context, registerPushTokenUseCase),
             ),
             account = AccountFeatureDependencies(

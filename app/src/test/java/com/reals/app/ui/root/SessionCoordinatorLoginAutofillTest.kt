@@ -13,6 +13,7 @@ import com.reals.app.domain.model.ProvisionedSession
 import com.reals.app.domain.usecase.ClearLocalSessionUseCase
 import com.reals.app.domain.usecase.DeleteAccountUseCase
 import com.reals.app.domain.usecase.FinalizeAccountDeletionUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.MarkLocalFirebaseEmailVerified
 import com.reals.app.domain.usecase.ProvisionAndLoadProfileUseCase
@@ -164,6 +165,7 @@ class SessionCoordinatorLoginAutofillTest {
                 clearLocalSession = ClearLocalSessionUseCase(auth, credentialState),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 pushTokenRegistrationService = pushTokenRegistrationService,
                 markLocalFirebaseEmailVerified = MarkLocalFirebaseEmailVerified { ApiResult.Success(Unit) },
             ),
@@ -173,7 +175,7 @@ class SessionCoordinatorLoginAutofillTest {
                 finalizeAccountDeletion = FinalizeAccountDeletionUseCase(meRepository),
             ),
             scope = this,
-            onActiveSessionLoaded = { readySessions += it },
+            onActiveSessionLoaded = { session, _ -> readySessions += session },
             onReactivatedSessionLoaded = {},
         )
         return Harness(auth, credentialState, state, coordinator, readySessions)

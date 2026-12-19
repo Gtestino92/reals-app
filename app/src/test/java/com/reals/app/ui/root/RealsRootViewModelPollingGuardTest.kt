@@ -51,6 +51,7 @@ import com.reals.app.domain.usecase.GetHomeStatusUseCase
 import com.reals.app.domain.usecase.GetHomeUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
@@ -1087,6 +1088,7 @@ internal fun rootViewModelTestDependencies(
                 ),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 pushTokenRegistrationService = PushTokenRegistrationService(context, registerPushTokenUseCase),
             ),
             account = AccountFeatureDependencies(

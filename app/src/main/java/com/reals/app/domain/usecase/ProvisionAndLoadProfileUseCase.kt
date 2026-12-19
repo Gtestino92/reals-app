@@ -21,8 +21,25 @@ class ProvisionAndLoadProfileUseCase(
         return loadProfileFor((userResult as ApiResult.Success).value)
     }
 
-    suspend fun loadProfileFor(user: BackendUser): ApiResult<ProvisionedSession> {
+    /**
+     * [knownMissing] is set only when the same-owner bootstrap response reported no
+     * profile; the owner profile read is then skipped. A reported profile is still
+     * read in full because the session carries the complete owner profile.
+     */
+    suspend fun loadProfileFor(
+        user: BackendUser,
+        knownMissing: Boolean = false,
+    ): ApiResult<ProvisionedSession> {
         val identity = authenticationSessionId()
+        if (knownMissing) {
+            return ApiResult.Success(
+                ProvisionedSession(
+                    user = user,
+                    profileSnapshot = com.reals.app.domain.model.ProfileSnapshot.Missing,
+                    authenticationSessionId = identity,
+                ),
+            )
+        }
         val profileResult = profileRepository.getMyProfileSnapshot()
         if (profileResult is ApiResult.Failure) return profileResult
         val found = (profileResult as ApiResult.Success).value as? com.reals.app.domain.model.ProfileSnapshot.Found

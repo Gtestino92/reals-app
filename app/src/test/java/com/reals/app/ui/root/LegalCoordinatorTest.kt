@@ -1,7 +1,9 @@
 package com.reals.app.ui.root
 
 import com.reals.app.data.repository.LegalRepository
+import com.reals.app.data.mapper.toDomain
 import com.reals.app.di.LegalFeatureDependencies
+import com.reals.app.domain.model.LegalBootstrap
 import com.reals.app.domain.model.LegalDocumentAction
 import com.reals.app.domain.usecase.GetCurrentLegalDocumentsUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
@@ -123,6 +125,62 @@ class LegalCoordinatorTest {
 
         assertTrue(result is LegalCoordinatorResult.Show)
         assertEquals("getMyLegalStatus", api.calls[3])
+    }
+
+    @Test
+    fun `bootstrap legal sample replaces status and document reads once`() = runBlocking {
+        val preloaded = LegalBootstrap(
+            status = TestDtos.legalStatus(
+                requirementsSatisfied = false,
+                documents = listOf(TestDtos.legalDocumentStatus()),
+            ).toDomain(),
+            currentDocuments = TestDtos.currentLegalDocuments().documents.map { it.toDomain() },
+        )
+
+        val state = (coordinator.load(
+            TestDomain.session(),
+            LegalResumeContext.PostSession,
+            preloaded = preloaded,
+        ) as LegalCoordinatorResult.Show).state
+
+        assertEquals(emptyList<String>(), api.calls)
+        assertEquals(1, state.documents.size)
+
+        api.legalStatusResponse = Response.success(TestDtos.legalStatus(requirementsSatisfied = true))
+        val afterAction = coordinator.recordRequiredAction(state, state.documents.single())
+
+        assertTrue(afterAction is LegalCoordinatorResult.Satisfied)
+        assertEquals(listOf("recordMyLegalDocumentAction", "getMyLegalStatus"), api.calls)
+    }
+
+    @Test
+    fun `satisfied bootstrap legal sample performs no legal reads`() = runBlocking {
+        val preloaded = LegalBootstrap(
+            status = TestDtos.legalStatus(requirementsSatisfied = true).toDomain(),
+            currentDocuments = emptyList(),
+        )
+
+        val result = coordinator.load(TestDomain.session(), LegalResumeContext.PostSession, preloaded)
+
+        assertTrue(result is LegalCoordinatorResult.Satisfied)
+        assertEquals(emptyList<String>(), api.calls)
+    }
+
+    @Test
+    fun `bootstrap legal sample inconsistent with documents surfaces the existing mismatch error`() = runBlocking {
+        val preloaded = LegalBootstrap(
+            status = TestDtos.legalStatus(requirementsSatisfied = false, documents = emptyList()).toDomain(),
+            currentDocuments = TestDtos.currentLegalDocuments().documents.map { it.toDomain() },
+        )
+
+        val state = (coordinator.load(
+            TestDomain.session(),
+            LegalResumeContext.PostSession,
+            preloaded,
+        ) as LegalCoordinatorResult.Show).state
+
+        assertTrue(state.error != null)
+        assertEquals(emptyList<String>(), api.calls)
     }
 
     @Test

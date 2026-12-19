@@ -19,6 +19,7 @@ import com.reals.app.domain.model.ProvisionedSession
 import com.reals.app.domain.usecase.ClearLocalSessionUseCase
 import com.reals.app.domain.usecase.DeleteAccountUseCase
 import com.reals.app.domain.usecase.FinalizeAccountDeletionUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPermanentBanAppealUseCase
 import com.reals.app.domain.usecase.MarkLocalFirebaseEmailVerified
@@ -59,7 +60,7 @@ class SessionCoordinatorPermanentBanAppealTest {
 
         val state = harness.state.value as RealsRootUiState.PermanentBanAppeal
         assertEquals(PermanentBanAppealStatus.Available, state.appeal?.status)
-        assertEquals(listOf("getMe", "getMyBanAppeal"), harness.api.calls)
+        assertEquals(listOf("getBootstrap", "getMyBanAppeal"), harness.api.calls)
         assertEquals(0, harness.auth.signOutCalls)
         assertEquals(0, harness.readySessions.size)
     }
@@ -78,7 +79,7 @@ class SessionCoordinatorPermanentBanAppealTest {
 
         val state = harness.state.value as RealsRootUiState.AccountSuspended
         assertEquals(AccountSuspension.Temporary("2026-09-02T01:30:00Z"), state.suspension)
-        assertEquals(listOf("getMe"), harness.api.calls)
+        assertEquals(listOf("getBootstrap"), harness.api.calls)
     }
 
     @Test
@@ -202,7 +203,7 @@ class SessionCoordinatorPermanentBanAppealTest {
     }
 
     @Test
-    fun `approved appeal restarts normal bootstrap through get me and profile load`() = runTest {
+    fun `approved appeal restarts normal bootstrap through bootstrap and profile load`() = runTest {
         val harness = harness()
         harness.api.getMeResponse = backendErrorResponse(403, "ACCOUNT_PERMANENTLY_BANNED")
         harness.api.beforeGetMyBanAppealResponse = {
@@ -213,7 +214,7 @@ class SessionCoordinatorPermanentBanAppealTest {
         harness.coordinator.loadBackendSession()
         advanceUntilIdle()
 
-        assertEquals(listOf("getMe", "getMyBanAppeal", "getMe", "getMyProfile"), harness.api.calls)
+        assertEquals(listOf("getBootstrap", "getMyBanAppeal", "getBootstrap", "getMyProfile"), harness.api.calls)
         assertEquals(1, harness.readySessions.size)
     }
 
@@ -312,6 +313,7 @@ class SessionCoordinatorPermanentBanAppealTest {
                 ),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 getPermanentBanAppeal = GetPermanentBanAppealUseCase(banAppealRepository),
                 submitPermanentBanAppeal = SubmitPermanentBanAppealUseCase(banAppealRepository),
                 pushTokenRegistrationService = pushTokenRegistrationService,
@@ -323,7 +325,7 @@ class SessionCoordinatorPermanentBanAppealTest {
                 finalizeAccountDeletion = FinalizeAccountDeletionUseCase(meRepository),
             ),
             scope = this,
-            onActiveSessionLoaded = { readySessions += it },
+            onActiveSessionLoaded = { session, _ -> readySessions += session },
             onReactivatedSessionLoaded = {},
         )
         return Harness(api, auth, state, coordinator, readySessions)

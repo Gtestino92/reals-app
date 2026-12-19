@@ -14,6 +14,7 @@ import com.reals.app.di.AccountFeatureDependencies
 import com.reals.app.di.SessionFeatureDependencies
 import com.reals.app.domain.model.ProvisionedSession
 import com.reals.app.domain.usecase.DeleteAccountUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.MarkLocalFirebaseEmailVerified
 import com.reals.app.domain.usecase.ProvisionAndLoadProfileUseCase
@@ -48,7 +49,7 @@ class SessionCoordinatorLocalEmailVerificationTest {
         harness.coordinator.loadBackendSession()
         advanceUntilIdle()
 
-        assertEquals(listOf("getMe", "getMyProfile"), harness.api.calls)
+        assertEquals(listOf("getBootstrap", "getMyProfile"), harness.api.calls)
         assertEquals(1, harness.mark.calls)
         assertEquals(1, harness.readySessions.size)
     }
@@ -80,7 +81,7 @@ class SessionCoordinatorLocalEmailVerificationTest {
         advanceUntilIdle()
 
         assertEquals(0, harness.auth.emailVerificationSendCalls)
-        assertEquals(listOf("getMe", "provisionMe", "getMyProfile"), harness.api.calls)
+        assertEquals(listOf("getBootstrap", "provisionMe", "getMyProfile"), harness.api.calls)
         assertEquals(1, harness.mark.calls)
         assertEquals(1, harness.readySessions.size)
     }
@@ -206,6 +207,7 @@ class SessionCoordinatorLocalEmailVerificationTest {
                 ),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 pushTokenRegistrationService = pushTokenRegistrationService,
                 markLocalFirebaseEmailVerified = mark,
                 localFirebaseEmailAutoVerificationEnabled = localEnabled,
@@ -217,7 +219,7 @@ class SessionCoordinatorLocalEmailVerificationTest {
                 finalizeAccountDeletion = com.reals.app.domain.usecase.FinalizeAccountDeletionUseCase(meRepository),
             ),
             scope = this,
-            onActiveSessionLoaded = { readySessions += it },
+            onActiveSessionLoaded = { session, _ -> readySessions += session },
             onReactivatedSessionLoaded = { reactivatedSessions += it },
         )
         return Harness(api, auth, mark, state, coordinator, readySessions, reactivatedSessions)

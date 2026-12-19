@@ -16,9 +16,11 @@ import com.reals.app.di.AccountFeatureDependencies
 import com.reals.app.di.SessionFeatureDependencies
 import com.reals.app.domain.model.BackendUser
 import com.reals.app.domain.model.BackendUserStatus
+import com.reals.app.domain.model.LegalBootstrap
 import com.reals.app.domain.model.PermanentBanAppealState
 import com.reals.app.domain.model.PermanentBanAppealStatus
 import com.reals.app.domain.model.ProvisionedSession
+import com.reals.app.domain.model.SessionBootstrap
 import com.reals.app.ui.auth.GoogleCredentialResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -38,12 +40,13 @@ internal class SessionCoordinator(
     private val dependencies: SessionFeatureDependencies,
     private val accountDependencies: AccountFeatureDependencies,
     private val scope: CoroutineScope,
-    private val onActiveSessionLoaded: suspend (ProvisionedSession) -> Unit,
+    private val onActiveSessionLoaded: suspend (ProvisionedSession, LegalBootstrap?) -> Unit,
     private val onReactivatedSessionLoaded: suspend (ProvisionedSession) -> Unit,
 ) {
     private val authRepository = dependencies.authRepository
     private val provisionAndLoadProfile = dependencies.provisionAndLoadProfile
     private val getMeUseCase = dependencies.getMe
+    private val getBootstrapUseCase = dependencies.getBootstrap
     private val getPermanentBanAppealUseCase = dependencies.getPermanentBanAppeal
     private val submitPermanentBanAppealUseCase = dependencies.submitPermanentBanAppeal
     private val pushTokenRegistrationService = dependencies.pushTokenRegistrationService
@@ -528,38 +531,56 @@ internal class SessionCoordinator(
         if (showLoadingState && !renewingProfile) {
             uiState.value = RealsRootUiState.LoadingSession(authRepository.currentUserEmail())
         }
-        when (val userResult = getMeUseCase()) {
-            is ApiResult.Success -> when (userResult.value.status) {
-                BackendUserStatus.Active -> loadBackendSessionForActiveUser(userResult.value, onFailure)
-                BackendUserStatus.Deleted -> uiState.value =
-                    RealsRootUiState.AccountDeletionPending(
-                        user = userResult.value,
+        when (val bootstrapResult = getBootstrapUseCase()) {
+            is ApiResult.Success -> {
+                val bootstrap = bootstrapResult.value
+                when (bootstrap.account.status) {
+                    BackendUserStatus.Active -> loadBackendSessionForActiveUser(
+                        user = bootstrap.account,
+                        onFailure = onFailure,
+                        bootstrap = bootstrap,
                     )
 
-                is BackendUserStatus.Unknown -> onFailure(
-                    ApiError.Unexpected("No pudimos leer el estado de tu cuenta.")
-                )
+                    BackendUserStatus.Deleted -> uiState.value =
+                        RealsRootUiState.AccountDeletionPending(
+                            user = bootstrap.account,
+                        )
+
+                    is BackendUserStatus.Unknown -> onFailure(
+                        ApiError.Unexpected("No pudimos leer el estado de tu cuenta.")
+                    )
+                }
             }
 
             is ApiResult.Failure -> {
-                val backend = userResult.error as? ApiError.Backend
+                val backend = bootstrapResult.error as? ApiError.Backend
                 if (backend.shouldProvisionAfterGetMeFailure()) {
                     provisionAndLoadBackendSession(onFailure, clearAssociationConflict)
                 } else {
-                    onFailure(userResult.error)
+                    onFailure(bootstrapResult.error)
                 }
             }
         }
     }
 
+    /**
+     * [bootstrap] is the same-owner `GET /api/me/bootstrap` response that produced
+     * [user]. It lets the load skip the owner profile read when no profile exists
+     * and hands its legal sample to the first legal gate evaluation only.
+     */
     suspend fun loadBackendSessionForActiveUser(
         user: BackendUser,
         onFailure: suspend (ApiError) -> Unit = ::handleSessionLoadFailure,
+        bootstrap: SessionBootstrap? = null,
     ) {
-        loadProvisionedSessionForActiveUser(user, onFailure)?.let { session ->
+        loadProvisionedSessionForActiveUser(
+            user = user,
+            onFailure = onFailure,
+            knownMissingProfile = bootstrap != null && bootstrap.profile == null,
+        )?.let { session ->
             finalizeActiveSession(
                 session = session,
-                onLoaded = onActiveSessionLoaded,
+                onLoaded = { loaded -> onActiveSessionLoaded(loaded, bootstrap?.legal) },
                 onFailure = onFailure,
             )
         }
@@ -693,7 +714,7 @@ internal class SessionCoordinator(
             is ApiResult.Success -> {
                 finalizeActiveSession(
                     session = result.value,
-                    onLoaded = onActiveSessionLoaded,
+                    onLoaded = { loaded -> onActiveSessionLoaded(loaded, null) },
                     onFailure = onFailure,
                 )
             }
@@ -713,8 +734,9 @@ internal class SessionCoordinator(
     private suspend fun loadProvisionedSessionForActiveUser(
         user: BackendUser,
         onFailure: suspend (ApiError) -> Unit = ::handleSessionLoadFailure,
+        knownMissingProfile: Boolean = false,
     ): ProvisionedSession? {
-        return when (val result = provisionAndLoadProfile.loadProfileFor(user)) {
+        return when (val result = provisionAndLoadProfile.loadProfileFor(user, knownMissingProfile)) {
             is ApiResult.Success -> result.value
             is ApiResult.Failure -> {
                 onFailure(result.error)

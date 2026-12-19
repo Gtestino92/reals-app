@@ -17,6 +17,7 @@ import com.reals.app.core.time.backendInstantOrNull
 import com.reals.app.di.AppContainer
 import com.reals.app.di.RealsRootDependencies
 import com.reals.app.domain.model.ChatContinueDecision
+import com.reals.app.domain.model.LegalBootstrap
 import com.reals.app.domain.model.Chat
 import com.reals.app.domain.model.ChatDecisionState
 import com.reals.app.domain.model.ChatExitReason
@@ -152,7 +153,7 @@ class RealsRootViewModel(
             dependencies = dependencies.session,
             accountDependencies = dependencies.account,
             scope = viewModelScope,
-            onActiveSessionLoaded = { session -> showReadySession(session) },
+            onActiveSessionLoaded = { session, legal -> showReadySession(session, legal) },
             onReactivatedSessionLoaded = { session ->
                 showReactivatedSession(session)
             },
@@ -2353,10 +2354,21 @@ class RealsRootViewModel(
         }
     }
 
-    private suspend fun showReadySession(session: ProvisionedSession) {
+    /**
+     * [bootstrapLegal] is the one-shot legal sample from the bootstrap response that
+     * produced [session]; it replaces only this first legal gate read.
+     */
+    private suspend fun showReadySession(
+        session: ProvisionedSession,
+        bootstrapLegal: LegalBootstrap? = null,
+    ) {
         val retained = _uiState.value as? RealsRootUiState.Ready
         if (retained?.hasOpenProfileSurface() == true && retained.session.sameProfileOwner(session)) {
-            val legal = legalCoordinator.load(session, LegalResumeContext.ExistingState(retained))
+            val legal = legalCoordinator.load(
+                session = session,
+                resumeContext = LegalResumeContext.ExistingState(retained),
+                preloaded = bootstrapLegal,
+            )
             val latest = _uiState.value as? RealsRootUiState.Ready ?: return
             if (!latest.session.sameProfileOwner(session)) return
             val currentProfile = (latest.session.profileSnapshot as? ProfileSnapshot.Found)?.profile
@@ -2379,6 +2391,7 @@ class RealsRootViewModel(
             session = session,
             resumeContext = LegalResumeContext.PostSession,
             publishLoadingState = false,
+            preloaded = bootstrapLegal,
         )
     }
 
@@ -2423,6 +2436,7 @@ class RealsRootViewModel(
         session: ProvisionedSession,
         resumeContext: LegalResumeContext,
         publishLoadingState: Boolean = true,
+        preloaded: LegalBootstrap? = null,
     ) {
         if (publishLoadingState) {
             _uiState.value = RealsRootUiState.LegalRequirements(
@@ -2435,6 +2449,7 @@ class RealsRootViewModel(
             legalCoordinator.load(
                 session = session,
                 resumeContext = resumeContext,
+                preloaded = preloaded,
             )
         )
     }

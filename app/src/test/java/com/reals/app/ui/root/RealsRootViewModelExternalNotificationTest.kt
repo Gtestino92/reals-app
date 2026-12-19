@@ -238,7 +238,7 @@ class RealsRootViewModelExternalNotificationTest {
             viewModel.handleExternalNotificationOpened(TYPE_SECOND_CHAT_STARTED)
             runCurrent()
 
-            assertEquals(1, api.calls.count { it == "getMe" })
+            assertEquals(1, api.calls.count { it == "getBootstrap" })
             assertEquals(1, api.calls.count { it == "getHome" })
 
             releaseHome.complete(Unit)

@@ -6,6 +6,7 @@ import com.reals.app.core.network.BackendErrorCode
 import com.reals.app.core.network.backendErrorCode
 import com.reals.app.di.LegalFeatureDependencies
 import com.reals.app.domain.model.CurrentLegalDocument
+import com.reals.app.domain.model.LegalBootstrap
 import com.reals.app.domain.model.LegalDocumentAction
 import com.reals.app.domain.model.LegalDocumentStatus
 import com.reals.app.domain.model.ProvisionedSession
@@ -13,10 +14,16 @@ import com.reals.app.domain.model.ProvisionedSession
 internal class LegalCoordinator(
     private val dependencies: LegalFeatureDependencies,
 ) {
+    /**
+     * [preloaded] is a bootstrap legal sample for this exact session load. When
+     * present it replaces the status and current-document reads once; retries and
+     * post-action reloads never pass it and always read fresh legal state.
+     */
     suspend fun load(
         session: ProvisionedSession,
         resumeContext: LegalResumeContext,
-    ): LegalCoordinatorResult = loadInternal(session, resumeContext, keepAccountState = null)
+        preloaded: LegalBootstrap? = null,
+    ): LegalCoordinatorResult = loadInternal(session, resumeContext, keepAccountState = null, preloaded = preloaded)
 
     suspend fun recordRequiredAction(
         current: RealsRootUiState.LegalRequirements,
@@ -58,8 +65,9 @@ internal class LegalCoordinator(
         session: ProvisionedSession,
         resumeContext: LegalResumeContext,
         keepAccountState: RealsRootUiState.LegalRequirements?,
+        preloaded: LegalBootstrap? = null,
     ): LegalCoordinatorResult {
-        val statusResult = dependencies.getStatus()
+        val statusResult = preloaded?.let { ApiResult.Success(it.status) } ?: dependencies.getStatus()
         if (statusResult is ApiResult.Failure) {
             return LegalCoordinatorResult.Show(
                 RealsRootUiState.LegalRequirements(
@@ -78,7 +86,8 @@ internal class LegalCoordinator(
             return LegalCoordinatorResult.Satisfied(session, resumeContext)
         }
 
-        val documentsResult = dependencies.getCurrentDocuments()
+        val documentsResult = preloaded?.let { ApiResult.Success(it.currentDocuments) }
+            ?: dependencies.getCurrentDocuments()
         if (documentsResult is ApiResult.Failure) {
             return LegalCoordinatorResult.Show(
                 RealsRootUiState.LegalRequirements(

@@ -56,6 +56,7 @@ import com.reals.app.domain.usecase.GetHomeStatusUseCase
 import com.reals.app.domain.usecase.GetHomeUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetPermanentBanAppealUseCase
@@ -133,7 +134,7 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value is RealsRootUiState.Login)
         assertEquals(1, auth.signOutCalls)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls)
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls)
     }
 
     @Test
@@ -167,13 +168,13 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value is RealsRootUiState.Failure)
         assertEquals(0, auth.signOutCalls)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls)
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls)
 
         viewModel.refreshSession()
         viewModel.refreshSession()
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value is RealsRootUiState.Failure)
-        assertEquals(listOf("getMe", "provisionMe", "getMe", "provisionMe"), api.calls)
+        assertEquals(listOf("getBootstrap", "provisionMe", "getBootstrap", "provisionMe"), api.calls)
         assertEquals(0, auth.signOutCalls)
 
         api.provisionMeResponse = retrofit2.Response.success(TestDtos.user())
@@ -416,7 +417,7 @@ class RealsRootViewModelPasswordResetTest {
 
         assertEquals(listOf("alex@example.com"), authRepository.signUpRequests)
         assertEquals(1, authRepository.emailVerificationSendCalls)
-        assertEquals(true, api.calls.contains("getMe"))
+        assertEquals(true, api.calls.contains("getBootstrap"))
     }
 
     @Test
@@ -434,7 +435,7 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
 
         assertEquals(1, authRepository.emailVerificationSendCalls)
-        assertEquals(true, api.calls.contains("getMe"))
+        assertEquals(true, api.calls.contains("getBootstrap"))
     }
 
     @Test
@@ -1036,7 +1037,7 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
 
         assertEquals(listOf("id-token"), authRepository.googleSignInRequests)
-        assertEquals(true, api.calls.contains("getMe"))
+        assertEquals(true, api.calls.contains("getBootstrap"))
     }
 
     @Test
@@ -1059,7 +1060,7 @@ class RealsRootViewModelPasswordResetTest {
         val state = viewModel.uiState.value as RealsRootUiState.Ready
         assertEquals("user-1", state.session.user.id)
         assertEquals(listOf("id-token"), authRepository.googleSignInRequests)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
         assertEquals(true, api.calls.contains("getMyProfile"))
     }
 
@@ -1080,7 +1081,7 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1144,7 +1145,7 @@ class RealsRootViewModelPasswordResetTest {
         assertEquals("Ese método de inicio de sesión no está habilitado para esta cuenta.", state.error)
         assertEquals(null, state.errorOwner)
         assertEquals(1, authRepository.signOutCalls)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1170,7 +1171,7 @@ class RealsRootViewModelPasswordResetTest {
         val state = viewModel.uiState.value as RealsRootUiState.AccountSuspended
         assertEquals(AccountSuspension.Temporary(expiresAt), state.suspension)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1190,8 +1191,8 @@ class RealsRootViewModelPasswordResetTest {
         val state = viewModel.uiState.value as RealsRootUiState.PermanentBanAppeal
         assertEquals(com.reals.app.domain.model.PermanentBanAppealStatus.Available, state.appeal?.status)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe", "getMyBanAppeal"), api.calls.filter {
-            it == "getMe" || it == "provisionMe" || it == "getMyBanAppeal"
+        assertEquals(listOf("getBootstrap", "getMyBanAppeal"), api.calls.filter {
+            it == "getBootstrap" || it == "provisionMe" || it == "getMyBanAppeal"
         })
     }
 
@@ -1221,7 +1222,7 @@ class RealsRootViewModelPasswordResetTest {
         assertEquals(false, state.retrying)
         assertEquals(null, state.retryError)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1240,7 +1241,7 @@ class RealsRootViewModelPasswordResetTest {
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
         assertEquals(true, api.calls.contains("getMyProfile"))
     }
 
@@ -1303,7 +1304,7 @@ class RealsRootViewModelPasswordResetTest {
         val state = viewModel.uiState.value as RealsRootUiState.Login
         assertEquals("Ya existe una cuenta asociada a ese email. Iniciá sesión con el método original.", state.error)
         assertEquals(1, authRepository.signOutCalls)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1327,7 +1328,7 @@ class RealsRootViewModelPasswordResetTest {
         val error = state.error as ApiError.Backend
         assertEquals(BackendErrorCode.EmailNotVerified, error.backendErrorCode)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1437,6 +1438,7 @@ class RealsRootViewModelPasswordResetTest {
                 ),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 getPermanentBanAppeal = GetPermanentBanAppealUseCase(banAppealRepository),
                 submitPermanentBanAppeal = SubmitPermanentBanAppealUseCase(banAppealRepository),
                 pushTokenRegistrationService = PushTokenRegistrationService(context, registerPushTokenUseCase),

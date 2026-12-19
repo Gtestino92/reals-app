@@ -6,6 +6,8 @@ import com.reals.app.data.dto.AddProposalRequestDto
 import com.reals.app.data.dto.AffinityAnswersResponseDto
 import com.reals.app.data.dto.AffinityQuestionCatalogResponseDto
 import com.reals.app.data.dto.BanAppealResponseDto
+import com.reals.app.data.dto.BootstrapProfileDto
+import com.reals.app.data.dto.BootstrapResponseDto
 import com.reals.app.data.dto.ChatDecisionRequestDto
 import com.reals.app.data.dto.ChatExitOutcomeResponseDto
 import com.reals.app.data.dto.ChatExitRequestCreateRequestDto
@@ -212,6 +214,8 @@ class FakeRealsApi : RealsApi {
     var pingResponse: Response<PingResponseDto> = Response.success(PingResponseDto("ok"))
     var userResponse: Response<UserResponseDto> = Response.success(TestDtos.user())
     var getMeResponse: Response<UserResponseDto>? = null
+    /** Overrides the bootstrap response derived from the account, profile and legal fakes. */
+    var bootstrapResponse: Response<BootstrapResponseDto>? = null
     var banAppealResponse: Response<BanAppealResponseDto> =
         Response.success(BanAppealResponseDto(status = "AVAILABLE", banActive = true))
     var submitBanAppealResponse: Response<Unit> = Response.success(Unit)
@@ -295,6 +299,45 @@ class FakeRealsApi : RealsApi {
 
     override suspend fun getMe(authorization: String): Response<UserResponseDto> =
         record("getMe", authorization) { getMeResponse ?: userResponse }
+
+    override suspend fun getBootstrap(authorization: String): Response<BootstrapResponseDto> =
+        record("getBootstrap", authorization) { bootstrapResponse ?: derivedBootstrapResponse() }
+
+    /**
+     * Mirrors the backend composition: account as in GET /api/me (including its
+     * errors), no other field for a pending-deletion account, the owner profile
+     * summary, and legal status plus current documents. A non-404 profile failure
+     * still reports a profile so the client performs (and observes) the full read;
+     * a failing legal fake omits legal data so the client falls back to legal reads.
+     */
+    private fun derivedBootstrapResponse(): Response<BootstrapResponseDto> {
+        val accountResponse = getMeResponse ?: userResponse
+        val account = accountResponse.body()
+        if (!accountResponse.isSuccessful || account == null) {
+            val errorBody = accountResponse.errorBody()
+            val bytes = errorBody?.source()?.peek()?.readByteArray() ?: ByteArray(0)
+            return Response.error(accountResponse.code(), bytes.toResponseBody(errorBody?.contentType()))
+        }
+        if (account.status == "DELETED") {
+            return Response.success(BootstrapResponseDto(account = account))
+        }
+        val profile = profileResponse.body()
+        val bootstrapProfile = when {
+            profileResponse.isSuccessful && profile != null ->
+                BootstrapProfileDto(id = profile.id, userId = profile.userId, status = profile.status)
+            profileResponse.code() == 404 -> null
+            else -> BootstrapProfileDto(id = "unreadable-profile", userId = account.id, status = "DRAFT")
+        }
+        return Response.success(
+            BootstrapResponseDto(
+                account = account,
+                profile = bootstrapProfile,
+                legalStatus = legalStatusResponse.body()?.takeIf { legalStatusResponse.isSuccessful },
+                currentDocuments = currentLegalDocumentsResponse.body()
+                    ?.takeIf { currentLegalDocumentsResponse.isSuccessful },
+            ),
+        )
+    }
 
     override suspend fun getMyBanAppeal(authorization: String): Response<BanAppealResponseDto> =
         record("getMyBanAppeal", authorization, beforeResponse = beforeGetMyBanAppealResponse) {
