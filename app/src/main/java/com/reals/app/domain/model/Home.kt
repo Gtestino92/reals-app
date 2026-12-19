@@ -9,6 +9,18 @@ data class HomeState(
     val passiveNotices: List<HomePassiveNotice>,
 )
 
+/**
+ * Full Home with the status sampled before projection. [statusBefore] describes the
+ * baseline, including its original deadline; [nextRefreshAt] is the projected
+ * boundary; [reconciled] is false when the persisted version moved during projection.
+ */
+data class HomeSnapshot(
+    val home: HomeState,
+    val statusBefore: HomeStatus,
+    val nextRefreshAt: String?,
+    val reconciled: Boolean,
+)
+
 data class HomeStatus(
     val version: Long,
     val dirty: Boolean,

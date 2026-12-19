@@ -221,7 +221,7 @@ class RealsRootViewModelProfileRoutingTest {
         assertEquals(ProfileStatus.Draft, ready.currentProfile().status)
         assertTrue(ready.home.screenModel?.pendingActions?.isNotEmpty() == true)
         assertTrue(ready.home.screenModel?.draftProfileWarning?.title?.contains("borrador") == true)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         assertEquals(0, api.calls.count { it == "getMyProfilePhotos" })
     }
 
@@ -247,7 +247,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals("match-1", firstChat.matchId)
             assertEquals("chat-1", firstChat.chatId)
             assertEquals(ProfileStatus.Draft, (firstChat.session.profileSnapshot as ProfileSnapshot.Found).profile.status)
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -274,7 +274,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(null, ready.home.homeState)
             assertEquals(null, ready.home.screenModel)
             assertTrue(ready.profilePhotos.isEmpty())
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
             assertEquals(0, api.calls.count { it == "getMyProfilePhotos" })
         }
 
@@ -304,7 +304,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(false, ready.home.screenModel?.matchmaking?.canSearch)
             assertTrue(ready.home.screenModel?.draftProfileWarning?.title?.contains("borrador") == true)
             assertEquals(1, api.calls.count { it == "submitVisualDecision" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -328,7 +328,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(false, ready.home.screenModel?.matchmaking?.canSearch)
             assertTrue(ready.home.screenModel?.draftProfileWarning?.title?.contains("borrador") == true)
             assertEquals(1, api.calls.count { it == "submitChatDecision" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -348,7 +348,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(ProfileStatus.Draft, ready.home.homeState?.profileStatus)
             assertTrue(ready.home.allowDraftHomeWithoutInteractions)
             assertEquals(false, ready.home.screenModel?.matchmaking?.canSearch)
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -372,7 +372,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertTrue(ready.home.allowDraftHomeWithoutInteractions)
             assertTrue(ready.home.screenModel?.pendingActions?.isEmpty() == true)
             assertEquals(1, api.calls.count { it == "getFirstChatForMatch" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -395,7 +395,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals("El chat venció.", ready.home.homeMessage)
             assertTrue(ready.home.allowDraftHomeWithoutInteractions)
             assertEquals(1, api.calls.count { it == "getFirstChatForMatch" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -421,7 +421,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(ProfileStatus.Draft, ready.home.homeState?.profileStatus)
             assertTrue(ready.home.allowDraftHomeWithoutInteractions)
             assertEquals(false, ready.home.screenModel?.matchmaking?.canSearch)
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     private fun viewModel(api: FakeRealsApi): RealsRootViewModel =

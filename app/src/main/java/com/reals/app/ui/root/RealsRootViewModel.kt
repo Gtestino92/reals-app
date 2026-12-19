@@ -77,7 +77,7 @@ class RealsRootViewModel(
     )
     private val profileEntryCoordinator = ProfileEntryCoordinator(
         getProfilePhotos = getProfilePhotosUseCase,
-        getHome = dependencies.home.getHome,
+        getHomeSnapshot = dependencies.home.getHomeSnapshot,
     )
     private val firstChatCoordinator = FirstChatCoordinator(dependencies.firstChat, ::onHistoryChanged, ::reconcileMediaConflict)
     private val secondChatCoordinator = SecondChatCoordinator(

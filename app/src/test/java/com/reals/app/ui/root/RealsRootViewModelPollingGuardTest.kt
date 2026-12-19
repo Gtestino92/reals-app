@@ -48,7 +48,7 @@ import com.reals.app.domain.usecase.GetCountriesUseCase
 import com.reals.app.domain.usecase.GetFirstChatForMatchUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
 import com.reals.app.domain.usecase.GetBootstrapUseCase
@@ -1119,7 +1119,7 @@ internal fun rootViewModelTestDependencies(
             ),
             home = HomeFeatureDependencies(
                 enqueueMatchmaking = EnqueueMatchmakingUseCase(matchmakingRepository),
-                getHome = GetHomeUseCase(meRepository),
+                getHomeSnapshot = GetHomeSnapshotUseCase(meRepository),
                 getHomeStatus = GetHomeStatusUseCase(meRepository),
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),

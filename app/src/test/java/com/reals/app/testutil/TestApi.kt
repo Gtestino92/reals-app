@@ -24,6 +24,7 @@ import com.reals.app.data.dto.EnqueueMatchmakingRequestDto
 import com.reals.app.data.dto.FirstChatGuidanceResponseDto
 import com.reals.app.data.dto.HomeResponseDto
 import com.reals.app.data.dto.HomePendingStateResponseDto
+import com.reals.app.data.dto.HomeSnapshotResponseDto
 import com.reals.app.data.dto.HomeStatusResponseDto
 import com.reals.app.data.dto.LegalDocumentActionResponseDto
 import com.reals.app.data.dto.LegalStatusResponseDto
@@ -225,6 +226,10 @@ class FakeRealsApi : RealsApi {
     var finalizeMyDeletionResponse: Response<UserResponseDto> = Response.success(TestDtos.user(status = "DELETED"))
     var homeResponse: Response<HomeResponseDto> = Response.success(TestDtos.homeWithoutPendingEngagements())
     var homeStatusResponse: Response<HomeStatusResponseDto> = Response.success(TestDtos.homeStatus())
+    /** Snapshot responses consumed in order before falling back to the derived snapshot. */
+    val homeSnapshotResponseQueue: MutableList<Response<HomeSnapshotResponseDto>> = mutableListOf()
+    var homeSnapshotReconciled: Boolean = true
+    var homeSnapshotNextRefreshAt: String? = null
     var homePendingResponse: Response<HomePendingStateResponseDto> = Response.success(TestDtos.homePending())
     var registerPushTokenResponse: Response<RegisterPushTokenResponseDto> =
         Response.success(RegisterPushTokenResponseDto(registered = true))
@@ -361,6 +366,31 @@ class FakeRealsApi : RealsApi {
 
     override suspend fun getHome(authorization: String): Response<HomeResponseDto> =
         record("getHome", authorization, beforeResponse = beforeGetHomeResponse) { homeResponse }
+
+    override suspend fun getHomeSnapshot(authorization: String): Response<HomeSnapshotResponseDto> =
+        record("getHomeSnapshot", authorization, beforeResponse = beforeGetHomeResponse) {
+            if (homeSnapshotResponseQueue.isNotEmpty()) homeSnapshotResponseQueue.removeAt(0) else derivedHomeSnapshot()
+        }
+
+    /** Home from [homeResponse] (errors included); the baseline from [homeStatusResponse] when it succeeds. */
+    private fun derivedHomeSnapshot(): Response<HomeSnapshotResponseDto> {
+        val home = homeResponse.body()
+        if (!homeResponse.isSuccessful || home == null) {
+            val errorBody = homeResponse.errorBody()
+            val bytes = errorBody?.source()?.peek()?.readByteArray() ?: ByteArray(0)
+            return Response.error(homeResponse.code(), bytes.toResponseBody(errorBody?.contentType()))
+        }
+        val statusBefore = homeStatusResponse.body()?.takeIf { homeStatusResponse.isSuccessful }
+            ?: TestDtos.homeStatus()
+        return Response.success(
+            HomeSnapshotResponseDto(
+                home = home,
+                statusBefore = statusBefore,
+                nextRefreshAt = homeSnapshotNextRefreshAt,
+                reconciled = homeSnapshotReconciled,
+            ),
+        )
+    }
 
     override suspend fun getHomeStatus(authorization: String): Response<HomeStatusResponseDto> =
         record("getHomeStatus", authorization, beforeResponse = beforeGetHomeStatusResponse) { homeStatusResponse }

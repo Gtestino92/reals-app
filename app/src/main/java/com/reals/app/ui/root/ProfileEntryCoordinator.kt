@@ -2,16 +2,16 @@ package com.reals.app.ui.root
 
 import com.reals.app.core.network.ApiResult
 import com.reals.app.core.network.isAccountDeleted
-import com.reals.app.domain.model.HomeState
+import com.reals.app.domain.model.HomeSnapshot
 import com.reals.app.domain.model.ProfileSnapshot
 import com.reals.app.domain.model.ProfileStatus
 import com.reals.app.domain.model.ProvisionedSession
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
 
 internal class ProfileEntryCoordinator(
     private val getProfilePhotos: GetProfilePhotosUseCase,
-    private val getHome: GetHomeUseCase,
+    private val getHomeSnapshot: GetHomeSnapshotUseCase,
 ) {
     suspend fun enter(
         session: ProvisionedSession,
@@ -31,9 +31,9 @@ internal class ProfileEntryCoordinator(
             }
 
             if (snapshot.profile.status == ProfileStatus.Draft) {
-                when (val home = getHome()) {
+                when (val home = readSettledHomeSnapshot { getHomeSnapshot() }) {
                     is ApiResult.Success -> {
-                        if (home.value.canRemainInHomeForProfileStatus()) {
+                        if (home.value.home.canRemainInHomeForProfileStatus()) {
                             return ProfileEntryResult.LoadHome(
                                 ready = RealsRootUiState.Ready(
                                     session = session,
@@ -113,7 +113,7 @@ internal sealed interface ProfileEntryResult {
         val ready: RealsRootUiState.Ready,
         val publishLoadingState: Boolean = false,
         val autoNavigateEngagements: Boolean = true,
-        val preloadedHome: HomeState? = null,
+        val preloadedHome: HomeSnapshot? = null,
     ) : ProfileEntryResult
 
     data class ShowReady(

@@ -10,6 +10,7 @@ import com.reals.app.data.dto.HomePassiveNoticeResponseDto
 import com.reals.app.data.dto.HomePendingActionLiteResponseDto
 import com.reals.app.data.dto.HomePendingActionResponseDto
 import com.reals.app.data.dto.HomePendingSecondChatLiteResponseDto
+import com.reals.app.data.dto.HomeSnapshotResponseDto
 import com.reals.app.data.dto.HomePendingStateResponseDto
 import com.reals.app.data.dto.HomeResponseDto
 import com.reals.app.data.dto.HomeStatusResponseDto
@@ -23,6 +24,7 @@ import com.reals.app.domain.model.HomeNextStep
 import com.reals.app.domain.model.HomePassiveNotice
 import com.reals.app.domain.model.HomePendingState
 import com.reals.app.domain.model.HomePendingAction
+import com.reals.app.domain.model.HomeSnapshot
 import com.reals.app.domain.model.HomeState
 import com.reals.app.domain.model.HomeStatus
 import com.reals.app.domain.model.ProfileStatus
@@ -35,6 +37,13 @@ fun HomeResponseDto.toDomain(): HomeState = HomeState(
     pendingActions = pendingActions.map { it.toDomain() },
     nextSteps = nextSteps.map { it.toDomain() },
     passiveNotices = passiveNotices.map { it.toDomain() },
+)
+
+fun HomeSnapshotResponseDto.toDomain(): HomeSnapshot = HomeSnapshot(
+    home = home.toDomain(),
+    statusBefore = statusBefore.toDomain(),
+    nextRefreshAt = nextRefreshAt,
+    reconciled = reconciled,
 )
 
 fun HomeStatusResponseDto.toDomain(): HomeStatus = HomeStatus(

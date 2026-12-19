@@ -4,6 +4,7 @@ import com.reals.app.data.dto.AddProposalRequestDto
 import com.reals.app.data.dto.AffinityAnswersResponseDto
 import com.reals.app.data.dto.AffinityQuestionCatalogResponseDto
 import com.reals.app.data.dto.BootstrapResponseDto
+import com.reals.app.data.dto.HomeSnapshotResponseDto
 import com.reals.app.data.dto.BanAppealResponseDto
 import com.reals.app.data.dto.ChatDecisionRequestDto
 import com.reals.app.data.dto.ChatExitOutcomeResponseDto
@@ -114,6 +115,11 @@ interface RealsApi {
     suspend fun getHome(
         @Header("Authorization") authorization: String,
     ): Response<HomeResponseDto>
+
+    @GET("api/me/home/snapshot")
+    suspend fun getHomeSnapshot(
+        @Header("Authorization") authorization: String,
+    ): Response<HomeSnapshotResponseDto>
 
     @GET("api/me/home/status")
     suspend fun getHomeStatus(

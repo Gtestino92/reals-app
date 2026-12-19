@@ -49,7 +49,7 @@ import com.reals.app.domain.usecase.GetCountriesUseCase
 import com.reals.app.domain.usecase.GetFirstChatForMatchUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
 import com.reals.app.domain.usecase.GetBootstrapUseCase
@@ -153,7 +153,7 @@ class AppContainer(context: Context) {
     val updateMatchFiltersUseCase = UpdateMatchFiltersUseCase(profileRepository)
     val getMeUseCase = GetMeUseCase(meRepository)
     val getBootstrapUseCase = GetBootstrapUseCase(meRepository)
-    val getHomeUseCase = GetHomeUseCase(meRepository)
+    val getHomeSnapshotUseCase = GetHomeSnapshotUseCase(meRepository)
     val getHomeStatusUseCase = GetHomeStatusUseCase(meRepository)
     val getHomePendingUseCase = GetHomePendingUseCase(meRepository)
     val registerPushTokenUseCase = RegisterPushTokenUseCase(meRepository)
@@ -273,7 +273,7 @@ class AppContainer(context: Context) {
         ),
         home = HomeFeatureDependencies(
             enqueueMatchmaking = enqueueMatchmakingUseCase,
-            getHome = getHomeUseCase,
+            getHomeSnapshot = getHomeSnapshotUseCase,
             getHomeStatus = getHomeStatusUseCase,
             getHomePending = getHomePendingUseCase,
             leaveQueue = leaveQueueUseCase,

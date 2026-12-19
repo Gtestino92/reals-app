@@ -8,11 +8,13 @@ import com.reals.app.core.time.backendInstantOrNull
 import com.reals.app.di.HomeFeatureDependencies
 import com.reals.app.domain.model.BackendUser
 import com.reals.app.domain.model.HomePendingAction
+import com.reals.app.domain.model.HomeSnapshot
 import com.reals.app.domain.model.HomeState
 import com.reals.app.domain.model.HomeStatus
 import com.reals.app.domain.model.ProfileStatus
 import com.reals.app.domain.model.ProfileSnapshot
 import com.reals.app.domain.model.ProvisionedSession
+import com.reals.app.domain.model.sameProfileOwner
 import com.reals.app.domain.model.SearchLocationInput
 import com.reals.app.domain.model.VisualProfile
 import com.reals.app.ui.matchmaking.HomeRoute
@@ -117,18 +119,28 @@ internal class HomeCoordinator(
         pendingVisualReviewPhotoPrefetcher.cancel()
     }
 
+    /**
+     * Status-first background revalidation. A full snapshot is read only when the
+     * version changed, the status is dirty, or backend time reached the status marker
+     * or a boundary remembered with the installed Home. The confirmed Home stays
+     * visible meanwhile, and a result is installed only if no foreground load,
+     * queue mutation, navigation or other Home installation happened in flight.
+     */
     fun pollHomeStateSilently() {
-        if (uiState.value !is RealsRootUiState.Ready) return
+        val start = uiState.value as? RealsRootUiState.Ready ?: return
         if (silentHomePollJob?.isActive == true) return
+        if (start.home.hasForegroundHomeWork()) return
 
         silentHomePollJob = scope.launch {
             when (val statusResult = dependencies.getHomeStatus()) {
                 is ApiResult.Success -> {
                     val latest = uiState.value as? RealsRootUiState.Ready ?: return@launch
+                    if (latest.home.hasForegroundHomeWork()) return@launch
                     val status = statusResult.value
                     val knownVersion = latest.home.homeStatusVersion
                     val hasHome = latest.home.homeState != null
-                    val wakeUpDue = status.isHomeWakeUpDue()
+                    val wakeUpDue = status.isHomeWakeUpDue() ||
+                        status.reachesBoundary(latest.home.homeRefreshBoundary)
                     val requiresFullRefresh = !hasHome ||
                         status.dirty ||
                         knownVersion != status.version ||
@@ -141,13 +153,16 @@ internal class HomeCoordinator(
                         return@launch
                     }
 
-                    when (val homeResult = dependencies.getHome()) {
-                        is ApiResult.Success -> publishHomeSuccess(
-                            ready = latest,
-                            home = homeResult.value,
-                            autoNavigateEngagements = latest.home.screenModel?.matchmaking?.inQueue == true,
-                            homeStatusVersion = status.version,
-                        )
+                    when (val snapshotResult = readSettledHomeSnapshot { dependencies.getHomeSnapshot() }) {
+                        is ApiResult.Success -> {
+                            val current = uiState.value as? RealsRootUiState.Ready ?: return@launch
+                            if (!current.canInstallSilentHomeFrom(latest)) return@launch
+                            publishHomeSuccess(
+                                ready = current,
+                                snapshot = snapshotResult.value,
+                                autoNavigateEngagements = current.home.screenModel?.matchmaking?.inQueue == true,
+                            )
+                        }
 
                         is ApiResult.Failure -> {
                             // Silent polling should never surface transient refresh errors.
@@ -353,7 +368,7 @@ internal class HomeCoordinator(
         ready: RealsRootUiState.Ready,
         publishLoadingState: Boolean = true,
         autoNavigateEngagements: Boolean = false,
-        preloadedHome: HomeState? = null,
+        preloadedHome: HomeSnapshot? = null,
         allowDraftHomeWithoutInteractions: Boolean = false,
     ) {
         val allowDraftHome = allowDraftHomeWithoutInteractions || ready.home.allowDraftHomeWithoutInteractions
@@ -365,9 +380,8 @@ internal class HomeCoordinator(
         if (preloadedHome != null) {
             publishHomeSuccess(
                 ready = readyForHome,
-                home = preloadedHome,
+                snapshot = preloadedHome,
                 autoNavigateEngagements = autoNavigateEngagements,
-                homeStatusVersion = readyForHome.home.homeStatusVersion,
             )
             return
         }
@@ -381,13 +395,12 @@ internal class HomeCoordinator(
             )
         }
 
-        when (val homeResult = dependencies.getHome()) {
+        when (val homeResult = readSettledHomeSnapshot { dependencies.getHomeSnapshot() }) {
             is ApiResult.Success -> {
                 publishHomeSuccess(
                     ready = readyForHome,
-                    home = homeResult.value,
+                    snapshot = homeResult.value,
                     autoNavigateEngagements = autoNavigateEngagements,
-                    homeStatusVersion = readyForHome.home.homeStatusVersion,
                 )
             }
 
@@ -418,17 +431,16 @@ internal class HomeCoordinator(
             )
             uiState.value = loading
 
-            when (val homeResult = dependencies.getHome()) {
+            when (val homeResult = readSettledHomeSnapshot { dependencies.getHomeSnapshot() }) {
                 is ApiResult.Success -> {
                     val refreshed = readyWithHomeSuccess(
                         ready = loading.copy(
                             editingActiveProfile = false,
                             profileManagementDestination = null,
                         ),
-                        home = homeResult.value,
-                        homeStatusVersion = loading.home.homeStatusVersion,
+                        snapshot = homeResult.value,
                     )
-                    if (homeResult.value.canRemainInHomeForProfileStatus()) {
+                    if (homeResult.value.home.canRemainInHomeForProfileStatus()) {
                         routeFromHomeScreenModel(
                             ready = refreshed,
                             autoNavigateEngagements = false,
@@ -581,25 +593,27 @@ internal class HomeCoordinator(
 
     private suspend fun publishHomeSuccess(
         ready: RealsRootUiState.Ready,
-        home: HomeState,
+        snapshot: HomeSnapshot,
         autoNavigateEngagements: Boolean,
-        homeStatusVersion: Long?,
     ) {
         routeFromHomeScreenModel(
             ready = readyWithHomeSuccess(
                 ready = ready,
-                home = home,
-                homeStatusVersion = homeStatusVersion,
+                snapshot = snapshot,
             ),
             autoNavigateEngagements = autoNavigateEngagements,
         )
     }
 
+    /**
+     * The single Home installation point: the Home, its baseline version and its
+     * remembered refresh boundary are replaced together.
+     */
     private fun readyWithHomeSuccess(
         ready: RealsRootUiState.Ready,
-        home: HomeState,
-        homeStatusVersion: Long?,
+        snapshot: HomeSnapshot,
     ): RealsRootUiState.Ready {
+        val home = snapshot.home
         pruneLocalHiddenInteractions(home)
         val retainedLocalBlocker = ready.home.matchmakingBlockedReason
             .takeIf { home.matchmaking.blockedReason == null && !home.matchmaking.canSearch }
@@ -613,7 +627,8 @@ internal class HomeCoordinator(
             session = session,
             home = ready.home.copy(
                 homeState = home,
-                homeStatusVersion = homeStatusVersion,
+                homeStatusVersion = snapshot.statusBefore.version,
+                homeRefreshBoundary = snapshot.rememberedRefreshBoundary(),
                 screenModel = screenModel,
                 homeLoading = false,
                 homeError = null,
@@ -769,6 +784,22 @@ private fun RealsRootUiState.Ready.withoutStaleHomeForKnownDraftProfile(): Reals
         ),
     )
 }
+
+/** A foreground Home load or queue mutation owns Home state; silent polling must not race it. */
+private fun HomeUiState.hasForegroundHomeWork(): Boolean =
+    homeLoading ||
+        matchmakingSearchPhase == MatchmakingSearchUiPhase.ResolvingLocation ||
+        matchmakingSearchPhase == MatchmakingSearchUiPhase.JoiningQueue
+
+/**
+ * A silent result may replace Home only for the same owner, while no foreground work
+ * started, and when no other Home was installed after the poll sampled [sampled].
+ */
+private fun RealsRootUiState.Ready.canInstallSilentHomeFrom(sampled: RealsRootUiState.Ready): Boolean =
+    session.sameProfileOwner(sampled.session) &&
+        !home.hasForegroundHomeWork() &&
+        home.homeState === sampled.home.homeState &&
+        home.homeStatusVersion == sampled.home.homeStatusVersion
 
 internal fun HomeStatus.isHomeWakeUpDue(): Boolean {
     val nextRefreshAtInstant = backendInstantOrNull(nextRefreshAt) ?: return false

@@ -44,7 +44,7 @@ import com.reals.app.domain.usecase.GetCountriesUseCase
 import com.reals.app.domain.usecase.GetFirstChatForMatchUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
 import com.reals.app.domain.usecase.GetBootstrapUseCase
@@ -130,7 +130,7 @@ class RealsRootViewModelLegalRoutingTest {
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
         assertEquals(
-            listOf("getBootstrap", "getMyProfile", "getHome"),
+            listOf("getBootstrap", "getMyProfile", "getHomeSnapshot"),
             api.calls.filterNot { it == "registerPushToken" },
         )
     }
@@ -157,7 +157,7 @@ class RealsRootViewModelLegalRoutingTest {
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
         assertEquals(
-            listOf("getBootstrap", "getMyProfile", "recordMyLegalDocumentAction", "getMyLegalStatus", "getHome"),
+            listOf("getBootstrap", "getMyProfile", "recordMyLegalDocumentAction", "getMyLegalStatus", "getHomeSnapshot"),
             api.calls.filterNot { it == "registerPushToken" },
         )
     }
@@ -467,7 +467,7 @@ class RealsRootViewModelLegalRoutingTest {
             ),
             home = HomeFeatureDependencies(
                 enqueueMatchmaking = EnqueueMatchmakingUseCase(matchmakingRepository),
-                getHome = GetHomeUseCase(meRepository),
+                getHomeSnapshot = GetHomeSnapshotUseCase(meRepository),
                 getHomeStatus = GetHomeStatusUseCase(meRepository),
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),

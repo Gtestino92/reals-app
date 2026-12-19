@@ -367,7 +367,10 @@ data class PhotoManagementUiState(
 
 data class HomeUiState(
     val homeState: HomeState? = null,
+    /** Baseline Home version installed together with [homeState]; never updated alone after a new Home. */
     val homeStatusVersion: Long? = null,
+    /** Earliest advertised refresh boundary remembered with [homeState] (backend time). */
+    val homeRefreshBoundary: String? = null,
     val screenModel: HomeScreenModel? = null,
     val surface: HomeSurface = HomeSurface.Overview,
     val allowDraftHomeWithoutInteractions: Boolean = false,

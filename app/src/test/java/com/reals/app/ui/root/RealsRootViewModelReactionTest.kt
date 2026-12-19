@@ -281,7 +281,7 @@ class RealsRootViewModelReactionTest : ChatHistoryViewModelFixture() {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
     }
 
     @Test

@@ -12,6 +12,18 @@ data class HomeResponseDto(
     val passiveNotices: List<HomePassiveNoticeResponseDto> = emptyList(),
 )
 
+/**
+ * `GET /api/me/home/snapshot`. The owner `profile` summary is not mapped: Android
+ * takes profile status from [HomeResponseDto.profileStatus].
+ */
+@Serializable
+data class HomeSnapshotResponseDto(
+    val home: HomeResponseDto,
+    val statusBefore: HomeStatusResponseDto,
+    val nextRefreshAt: String? = null,
+    val reconciled: Boolean,
+)
+
 @Serializable
 data class HomeStatusResponseDto(
     val version: Long,

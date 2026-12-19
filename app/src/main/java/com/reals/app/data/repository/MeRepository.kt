@@ -10,6 +10,7 @@ import com.reals.app.data.mapper.toDomain
 import com.reals.app.data.mapper.toRequestDto
 import com.reals.app.domain.model.BackendUser
 import com.reals.app.domain.model.HomePendingState
+import com.reals.app.domain.model.HomeSnapshot
 import com.reals.app.domain.model.HomeState
 import com.reals.app.domain.model.HomeStatus
 import com.reals.app.domain.model.NotificationPreferences
@@ -34,6 +35,10 @@ class MeRepository(
 
     suspend fun getHome(): ApiResult<HomeState> =
         authorizedCall { authorization -> api.getHome(authorization) }
+            .map { it.toDomain() }
+
+    suspend fun getHomeSnapshot(): ApiResult<HomeSnapshot> =
+        authorizedCall { authorization -> api.getHomeSnapshot(authorization) }
             .map { it.toDomain() }
 
     suspend fun getHomeStatus(): ApiResult<HomeStatus> =
