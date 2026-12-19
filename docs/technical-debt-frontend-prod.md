@@ -100,8 +100,9 @@ Acceptance criteria:
 ## 3. Polling strategy after push notifications
 
 Current behavior:
-- Home silent polling uses `GET /api/me/home/status` and reads the full `GET /api/me/home/snapshot` only when the status version changes, Home is dirty, or backend time reaches the status marker or a remembered boundary. Returning from profile management reuses the retained Home after one such status check when it is provably current.
-- Full `GET /api/me/home` remains the Android source of truth for Home rendering, routing, explicit refreshes and notification taps.
+- Home silent polling uses `GET /api/me/home/status` and reads the full `GET /api/me/home/snapshot` only when the status version changes or is unknown, Home is dirty, backend time reaches the status marker or a remembered boundary, or a previous read left Home requiring reconciliation. Returning from profile management reuses the retained Home after one such status check when it is provably current.
+- The validated `GET /api/me/home/snapshot` (reconciled, owner-matched) is the Android source of truth for Home rendering, routing, explicit refreshes and notification taps. Status responses only trigger reads; they never confirm Home. The full `GET /api/me/home` endpoint is no longer read by Android Home.
+- Known limitation: returning to Home from chats, Scheduling or Visual approval still shows the Home loading skeleton because Home is not retained across those screens; avoiding it needs a cross-screen retention decision.
 - `GET /api/me/home/pending` is wired in the Android data/domain layer but is not the primary routing source.
 - Chat, scheduling and second-chat availability use polling.
 
@@ -400,7 +401,7 @@ Current Android correction:
   "now" from that estimate for deadline, slot and proposal validation once a snapshot has loaded.
 
 Remaining production limitation:
-- Until the first snapshot loads, or if its `serverTime` is malformed, the screen falls back to device wall-clock time.
+- Until the first valid snapshot loads, the screen uses device wall-clock time for display only: no negotiation is installed, so no scheduling action is available. A snapshot with a missing or malformed `serverTime` is rejected as a whole, so actionable state is always paired with a verified clock.
 - The estimate trails backend time by up to the response latency. Clock skew is not logged or surfaced.
 
 Recommended production hardening:
