@@ -19,8 +19,11 @@ import com.reals.app.domain.model.BackendUserStatus
 import com.reals.app.domain.model.LegalBootstrap
 import com.reals.app.domain.model.PermanentBanAppealState
 import com.reals.app.domain.model.PermanentBanAppealStatus
+import com.reals.app.domain.model.ProfileSnapshot
 import com.reals.app.domain.model.ProvisionedSession
 import com.reals.app.domain.model.SessionBootstrap
+import com.reals.app.domain.usecase.AuthenticationSessionChanged
+import com.reals.app.domain.usecase.ProfileOwnerMismatch
 import com.reals.app.ui.auth.GoogleCredentialResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -473,13 +476,20 @@ internal class SessionCoordinator(
         if (current.reactivating || current.finalizingDeletion) return
 
         scope.launch {
+            val generation = authRepository.authenticationSessionId()
             uiState.value = current.copy(reactivating = true, error = null)
-            when (val result = reactivateAccountUseCase()) {
+            val result = reactivateAccountUseCase()
+            if (!isCurrentAuthentication(generation)) return@launch
+            when (result) {
                 is ApiResult.Success -> {
-                    val session = loadProvisionedSessionForActiveUser(result.value) ?: return@launch
+                    val session = loadProvisionedSessionForActiveUser(
+                        user = result.value,
+                        generation = generation,
+                    ) ?: return@launch
                     finalizeActiveSession(
                         session = session,
                         onLoaded = onReactivatedSessionLoaded,
+                        generation = generation,
                     )
                 }
 
@@ -525,20 +535,30 @@ internal class SessionCoordinator(
         onFailure: suspend (ApiError) -> Unit,
         clearAssociationConflict: Boolean,
     ) {
+        // The whole load belongs to the authentication session current now. Every result,
+        // route and side effect below is dropped once another session replaced it, without
+        // modifying or signing out the newer one.
+        val generation = authRepository.authenticationSessionId()
+        val currentFailure: suspend (ApiError) -> Unit = { error ->
+            if (isCurrentAuthentication(generation)) onFailure(error)
+        }
         val retained = uiState.value as? RealsRootUiState.Ready
         val renewingProfile = retained?.hasOpenProfileSurface() == true &&
-            retained.session.authenticationSessionId == authRepository.authenticationSessionId()
+            retained.session.authenticationSessionId == generation
         if (showLoadingState && !renewingProfile) {
             uiState.value = RealsRootUiState.LoadingSession(authRepository.currentUserEmail())
         }
-        when (val bootstrapResult = getBootstrapUseCase()) {
+        val bootstrapResult = getBootstrapUseCase()
+        if (!isCurrentAuthentication(generation)) return
+        when (bootstrapResult) {
             is ApiResult.Success -> {
                 val bootstrap = bootstrapResult.value
                 when (bootstrap.account.status) {
                     BackendUserStatus.Active -> loadBackendSessionForActiveUser(
                         user = bootstrap.account,
-                        onFailure = onFailure,
+                        onFailure = currentFailure,
                         bootstrap = bootstrap,
+                        generation = generation,
                     )
 
                     BackendUserStatus.Deleted -> uiState.value =
@@ -546,7 +566,7 @@ internal class SessionCoordinator(
                             user = bootstrap.account,
                         )
 
-                    is BackendUserStatus.Unknown -> onFailure(
+                    is BackendUserStatus.Unknown -> currentFailure(
                         ApiError.Unexpected("No pudimos leer el estado de tu cuenta.")
                     )
                 }
@@ -555,12 +575,28 @@ internal class SessionCoordinator(
             is ApiResult.Failure -> {
                 val backend = bootstrapResult.error as? ApiError.Backend
                 if (backend.shouldProvisionAfterGetMeFailure()) {
-                    provisionAndLoadBackendSession(onFailure, clearAssociationConflict)
+                    provisionAndLoadBackendSession(currentFailure, clearAssociationConflict, generation)
                 } else {
-                    onFailure(bootstrapResult.error)
+                    currentFailure(bootstrapResult.error)
                 }
             }
         }
+    }
+
+    private fun isCurrentAuthentication(generation: String): Boolean =
+        authRepository.authenticationSessionId() == generation
+
+    /**
+     * Authentication generation of each session handed to a load callback. The callback
+     * may suspend (legal gate) before installing; [isLoadedSessionCurrent] lets it drop
+     * the install if another authentication session replaced the one that loaded it.
+     */
+    private val loadedSessionGenerations = java.util.WeakHashMap<ProvisionedSession, String>()
+
+    fun isLoadedSessionCurrent(session: ProvisionedSession): Boolean {
+        val generation = synchronized(loadedSessionGenerations) { loadedSessionGenerations[session] }
+            ?: return true
+        return isCurrentAuthentication(generation)
     }
 
     /**
@@ -572,27 +608,47 @@ internal class SessionCoordinator(
         user: BackendUser,
         onFailure: suspend (ApiError) -> Unit = ::handleSessionLoadFailure,
         bootstrap: SessionBootstrap? = null,
+        generation: String = authRepository.authenticationSessionId(),
     ) {
-        loadProvisionedSessionForActiveUser(
+        val bootstrapProfile = bootstrap?.profile
+        if (bootstrapProfile != null && bootstrapProfile.userId != user.id) {
+            onFailure(ProfileOwnerMismatch)
+            return
+        }
+        val session = loadProvisionedSessionForActiveUser(
             user = user,
             onFailure = onFailure,
-            knownMissingProfile = bootstrap != null && bootstrap.profile == null,
-        )?.let { session ->
-            finalizeActiveSession(
-                session = session,
-                onLoaded = { loaded -> onActiveSessionLoaded(loaded, bootstrap?.legal) },
-                onFailure = onFailure,
-            )
+            knownMissingProfile = bootstrap != null && bootstrapProfile == null,
+            generation = generation,
+        ) ?: return
+        // The full owner read is fresher than the bootstrap summary: a status change or a
+        // deletion in between is a legitimate transition, a different profile is not.
+        val fullProfile = (session.profileSnapshot as? ProfileSnapshot.Found)?.profile
+        if (bootstrapProfile != null && fullProfile != null && fullProfile.id != bootstrapProfile.id) {
+            onFailure(ProfileOwnerMismatch)
+            return
         }
+        finalizeActiveSession(
+            session = session,
+            onLoaded = { loaded -> onActiveSessionLoaded(loaded, bootstrap?.legal) },
+            onFailure = onFailure,
+            generation = generation,
+        )
     }
 
     suspend fun showAccountDeletionPendingFromBackend() {
-        when (val userResult = getMeUseCase()) {
+        val generation = authRepository.authenticationSessionId()
+        val userResult = getMeUseCase()
+        if (!isCurrentAuthentication(generation)) return
+        when (userResult) {
             is ApiResult.Success -> when (userResult.value.status) {
                 BackendUserStatus.Deleted -> uiState.value =
                     RealsRootUiState.AccountDeletionPending(userResult.value)
 
-                BackendUserStatus.Active -> loadBackendSessionForActiveUser(userResult.value)
+                BackendUserStatus.Active -> loadBackendSessionForActiveUser(
+                    user = userResult.value,
+                    generation = generation,
+                )
                 is BackendUserStatus.Unknown -> uiState.value = RealsRootUiState.Failure(
                     ApiError.Unexpected("No pudimos leer el estado de tu cuenta.")
                 )
@@ -709,13 +765,21 @@ internal class SessionCoordinator(
     private suspend fun provisionAndLoadBackendSession(
         onFailure: suspend (ApiError) -> Unit = ::handleSessionLoadFailure,
         clearAssociationConflict: Boolean = true,
+        generation: String = authRepository.authenticationSessionId(),
     ) {
-        when (val result = provisionAndLoadProfile()) {
+        // Never provision for an identity that is no longer the signed-in one.
+        if (!isCurrentAuthentication(generation)) return
+        val result = provisionAndLoadProfile()
+        if (!isCurrentAuthentication(generation) || (result as? ApiResult.Failure)?.error === AuthenticationSessionChanged) {
+            return
+        }
+        when (result) {
             is ApiResult.Success -> {
                 finalizeActiveSession(
                     session = result.value,
                     onLoaded = { loaded -> onActiveSessionLoaded(loaded, null) },
                     onFailure = onFailure,
+                    generation = generation,
                 )
             }
 
@@ -735,11 +799,15 @@ internal class SessionCoordinator(
         user: BackendUser,
         onFailure: suspend (ApiError) -> Unit = ::handleSessionLoadFailure,
         knownMissingProfile: Boolean = false,
+        generation: String,
     ): ProvisionedSession? {
-        return when (val result = provisionAndLoadProfile.loadProfileFor(user, knownMissingProfile)) {
+        if (!isCurrentAuthentication(generation)) return null
+        val result = provisionAndLoadProfile.loadProfileFor(user, knownMissingProfile)
+        if (!isCurrentAuthentication(generation)) return null
+        return when (result) {
             is ApiResult.Success -> result.value
             is ApiResult.Failure -> {
-                onFailure(result.error)
+                if (result.error !== AuthenticationSessionChanged) onFailure(result.error)
                 null
             }
         }
@@ -749,10 +817,15 @@ internal class SessionCoordinator(
         session: ProvisionedSession,
         onLoaded: suspend (ProvisionedSession) -> Unit,
         onFailure: suspend (ApiError) -> Unit = { error -> uiState.value = RealsRootUiState.Failure(error) },
+        generation: String,
     ) {
-        when (val verification = localFirebaseEmailVerificationCoordinator.ensureVerifiedForLocalBootstrap()) {
+        if (!isCurrentAuthentication(generation)) return
+        val verification = localFirebaseEmailVerificationCoordinator.ensureVerifiedForLocalBootstrap()
+        if (!isCurrentAuthentication(generation)) return
+        when (verification) {
             LocalFirebaseEmailVerificationResult.Verified -> {
                 registerPushTokenBestEffort()
+                synchronized(loadedSessionGenerations) { loadedSessionGenerations[session] = generation }
                 onLoaded(session)
             }
 

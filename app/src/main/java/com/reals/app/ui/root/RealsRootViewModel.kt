@@ -2404,6 +2404,7 @@ class RealsRootViewModel(
                 resumeContext = LegalResumeContext.ExistingState(retained),
                 preloaded = bootstrapLegal,
             )
+            if (!sessionCoordinator.isLoadedSessionCurrent(session)) return
             val latest = _uiState.value as? RealsRootUiState.Ready ?: return
             if (!latest.session.sameProfileOwner(session)) return
             val currentProfile = (latest.session.profileSnapshot as? ProfileSnapshot.Found)?.profile
@@ -2429,6 +2430,10 @@ class RealsRootViewModel(
             preloaded = bootstrapLegal,
         )
     }
+
+    /** The legal read may suspend: a session whose authentication was replaced meanwhile installs nothing. */
+    private fun isLoadedSessionCurrent(session: ProvisionedSession): Boolean =
+        sessionCoordinator.isLoadedSessionCurrent(session)
 
     private suspend fun showReactivatedSession(session: ProvisionedSession) {
         enterLegalRequirements(
@@ -2480,13 +2485,13 @@ class RealsRootViewModel(
                 loading = true,
             )
         }
-        applyLegalCoordinatorResult(
-            legalCoordinator.load(
-                session = session,
-                resumeContext = resumeContext,
-                preloaded = preloaded,
-            )
+        val result = legalCoordinator.load(
+            session = session,
+            resumeContext = resumeContext,
+            preloaded = preloaded,
         )
+        if (!isLoadedSessionCurrent(session)) return
+        applyLegalCoordinatorResult(result)
     }
 
     private fun restoreLegalResumeState(resume: LegalResumeContext.ExistingState) {

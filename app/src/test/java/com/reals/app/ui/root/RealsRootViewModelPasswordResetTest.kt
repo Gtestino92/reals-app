@@ -1574,6 +1574,8 @@ class RealsRootViewModelPasswordResetTest {
         private val currentUserEmail: String? = "alex@example.com",
     ) : FirebaseAuthRepository(ContextWrapper(null)) {
         override fun isConfigured(): Boolean = true
+
+        override fun authenticationSessionId(): String = "fake-auth-session"
         override fun hasSignedInUser(): Boolean = true
         val resetRequests = mutableListOf<String>()
         val signInRequests = mutableListOf<String>()

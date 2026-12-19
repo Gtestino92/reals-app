@@ -16,6 +16,7 @@ import com.reals.app.domain.model.ProvisionedSession
 import com.reals.app.domain.usecase.DeleteAccountUseCase
 import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
+import com.reals.app.domain.usecase.ProfileOwnerMismatch
 import com.reals.app.domain.usecase.ProvisionAndLoadProfileUseCase
 import com.reals.app.domain.usecase.ReactivateAccountUseCase
 import com.reals.app.domain.usecase.RegisterPushTokenUseCase
@@ -25,14 +26,17 @@ import com.reals.app.testutil.FakeRealsApi
 import com.reals.app.testutil.TestDtos
 import com.reals.app.testutil.backendErrorResponse
 import com.reals.app.testutil.testApiExecutor
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
@@ -153,15 +157,234 @@ class SessionCoordinatorBootstrapTest {
     }
 
     @Test
-    fun `profile owned by another user is rejected after bootstrap`() = runTest {
+    fun `profile owned by another user is rejected after bootstrap without signing out`() = runTest {
         val harness = harness()
         harness.api.profileResponse = Response.success(TestDtos.profile().copy(userId = "someone-else"))
 
         harness.coordinator.loadBackendSession()
         advanceUntilIdle()
 
+        // A backend inconsistency for the current session is a retryable failure, not an
+        // authentication termination.
         assertTrue(harness.loaded.isEmpty())
-        assertTrue(harness.state.value is RealsRootUiState.Login)
+        assertEquals(ProfileOwnerMismatch, (harness.state.value as RealsRootUiState.Failure).error)
+        assertEquals(0, harness.auth.signOuts)
+    }
+
+    // -- R6: the whole bootstrap belongs to the authentication session that started it ------
+
+    @Test
+    fun `bootstrap answering after sign-in replacement installs nothing and keeps the newer session`() = runTest {
+        val harness = harness()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.beforeGetBootstrapResponse = { started.complete(Unit); release.await() }
+
+        harness.coordinator.loadBackendSession()
+        runCurrent()
+        started.await()
+        harness.auth.authenticationIdentity = "replacement-auth-session"
+        val newer = RealsRootUiState.LoadingSession("other@example.com")
+        harness.state.value = newer
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(newer, harness.state.value)
+        assertTrue(harness.loaded.isEmpty())
+        assertEquals(listOf("getBootstrap"), harness.startupCalls())
+        assertEquals(0, harness.auth.signOuts)
+    }
+
+    @Test
+    fun `obsolete terminal bootstrap failure does not sign out the newer session`() = runTest {
+        val harness = harness()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.getMeResponse = backendErrorResponse(401, "UNAUTHENTICATED")
+        harness.api.beforeGetBootstrapResponse = { started.complete(Unit); release.await() }
+
+        harness.coordinator.loadBackendSession()
+        runCurrent()
+        started.await()
+        harness.auth.authenticationIdentity = "replacement-auth-session"
+        val newer = RealsRootUiState.LoadingSession("other@example.com")
+        harness.state.value = newer
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(newer, harness.state.value)
+        assertEquals(0, harness.auth.signOuts)
+    }
+
+    @Test
+    fun `same uid fresh login during the owner profile read drops the old load`() = runTest {
+        val harness = harness()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.beforeGetProfileResponse = { started.complete(Unit); release.await() }
+
+        harness.coordinator.loadBackendSession()
+        runCurrent()
+        started.await()
+        // Same Firebase uid, new authentication session.
+        harness.auth.authenticationIdentity = "same-uid-new-login"
+        // Distinct from the old load's LoadingSession: StateFlow conflates equal values.
+        val newer = RealsRootUiState.LoadingSession(null)
+        harness.state.value = newer
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(newer, harness.state.value)
+        assertTrue(harness.loaded.isEmpty())
+        assertEquals(0, harness.auth.signOuts)
+        assertTrue("registerPushToken" !in harness.api.calls)
+    }
+
+    @Test
+    fun `obsolete pending-deletion bootstrap does not route the newer session to recovery`() = runTest {
+        val harness = harness()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.userResponse = Response.success(TestDtos.user().copy(status = "DELETED"))
+        harness.api.beforeGetBootstrapResponse = { started.complete(Unit); release.await() }
+
+        harness.coordinator.loadBackendSession()
+        runCurrent()
+        started.await()
+        harness.auth.authenticationIdentity = "replacement-auth-session"
+        val newer = RealsRootUiState.LoadingSession("other@example.com")
+        harness.state.value = newer
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(newer, harness.state.value)
+    }
+
+    @Test
+    fun `identity replaced before provisioning never provisions the old identity`() = runTest {
+        val harness = harness()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.getMeResponse = backendErrorResponse(404, "USER_NOT_FOUND")
+        harness.api.beforeGetBootstrapResponse = { started.complete(Unit); release.await() }
+
+        harness.coordinator.loadBackendSession()
+        runCurrent()
+        started.await()
+        harness.auth.authenticationIdentity = "replacement-auth-session"
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue("provisionMe" !in harness.api.calls)
+        assertTrue(harness.loaded.isEmpty())
+    }
+
+    @Test
+    fun `identity replaced during provisioning installs nothing`() = runTest {
+        val harness = harness()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        harness.api.getMeResponse = backendErrorResponse(404, "USER_NOT_FOUND")
+        harness.api.beforeProvisionMeResponse = { started.complete(Unit); release.await() }
+
+        harness.coordinator.loadBackendSession()
+        runCurrent()
+        started.await()
+        harness.auth.authenticationIdentity = "replacement-auth-session"
+        val newer = RealsRootUiState.LoadingSession("other@example.com")
+        harness.state.value = newer
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(newer, harness.state.value)
+        assertTrue(harness.loaded.isEmpty())
+        assertEquals(1, harness.api.calls.count { it == "provisionMe" })
+    }
+
+    @Test
+    fun `bootstrap profile summary of another user fails closed without the full read`() = runTest {
+        val harness = harness()
+        harness.api.bootstrapResponse = Response.success(
+            BootstrapResponseDto(
+                account = TestDtos.user(),
+                profile = BootstrapProfileDto(id = "profile-1", userId = "someone-else", status = "ACTIVE"),
+                legalStatus = null,
+            ),
+        )
+
+        harness.coordinator.loadBackendSession()
+        advanceUntilIdle()
+
+        assertEquals(listOf("getBootstrap"), harness.startupCalls())
+        assertEquals(ProfileOwnerMismatch, (harness.state.value as RealsRootUiState.Failure).error)
+        assertEquals(0, harness.auth.signOuts)
+    }
+
+    @Test
+    fun `full profile that is not the bootstrap profile fails closed`() = runTest {
+        val harness = harness()
+        harness.api.bootstrapResponse = Response.success(
+            BootstrapResponseDto(
+                account = TestDtos.user(),
+                profile = BootstrapProfileDto(id = "profile-9", userId = "user-1", status = "ACTIVE"),
+                legalStatus = null,
+            ),
+        )
+
+        harness.coordinator.loadBackendSession()
+        advanceUntilIdle()
+
+        assertTrue(harness.loaded.isEmpty())
+        assertEquals(ProfileOwnerMismatch, (harness.state.value as RealsRootUiState.Failure).error)
+    }
+
+    @Test
+    fun `profile status changed between bootstrap and full read is a legitimate transition`() = runTest {
+        val harness = harness()
+        harness.api.bootstrapResponse = Response.success(
+            BootstrapResponseDto(
+                account = TestDtos.user(),
+                profile = BootstrapProfileDto(id = "profile-1", userId = "user-1", status = "INCOMPLETE"),
+                legalStatus = null,
+            ),
+        )
+
+        harness.coordinator.loadBackendSession()
+        advanceUntilIdle()
+
+        assertEquals(listOf("getBootstrap", "getMyProfile"), harness.startupCalls())
+        assertTrue(harness.loaded.single().first.profileSnapshot is ProfileSnapshot.Found)
+    }
+
+    @Test
+    fun `profile deleted between bootstrap and full read loads as missing`() = runTest {
+        val harness = harness()
+        harness.api.bootstrapResponse = Response.success(
+            BootstrapResponseDto(
+                account = TestDtos.user(),
+                profile = BootstrapProfileDto(id = "profile-1", userId = "user-1", status = "ACTIVE"),
+                legalStatus = null,
+            ),
+        )
+        harness.api.profileResponse = backendErrorResponse(404, "PROFILE_NOT_FOUND")
+
+        harness.coordinator.loadBackendSession()
+        advanceUntilIdle()
+
+        assertEquals(ProfileSnapshot.Missing, harness.loaded.single().first.profileSnapshot)
+    }
+
+    @Test
+    fun `loaded session reports whether its authentication is still current for the legal handoff`() = runTest {
+        val harness = harness()
+
+        harness.coordinator.loadBackendSession()
+        advanceUntilIdle()
+        val loaded = harness.loaded.single().first
+
+        assertTrue(harness.coordinator.isLoadedSessionCurrent(loaded))
+        harness.auth.authenticationIdentity = "replacement-auth-session"
+        assertEquals(false, harness.coordinator.isLoadedSessionCurrent(loaded))
     }
 
     private fun TestScope.harness(): Harness {
@@ -201,7 +424,7 @@ class SessionCoordinatorBootstrapTest {
             onActiveSessionLoaded = { session, legal -> loaded += session to legal },
             onReactivatedSessionLoaded = {},
         )
-        return Harness(api, state, coordinator, loaded)
+        return Harness(api, state, coordinator, loaded, auth)
     }
 
     private data class Harness(
@@ -209,6 +432,7 @@ class SessionCoordinatorBootstrapTest {
         val state: MutableStateFlow<RealsRootUiState>,
         val coordinator: SessionCoordinator,
         val loaded: MutableList<Pair<ProvisionedSession, LegalBootstrap?>>,
+        val auth: SignedInAuth,
     ) {
         fun startupCalls(): List<String> = api.calls.filterNot { it == "registerPushToken" }
     }
@@ -216,11 +440,20 @@ class SessionCoordinatorBootstrapTest {
     private class SignedInAuth : FirebaseAuthRepository(ContextWrapper(null)) {
         override fun isConfigured(): Boolean = true
 
+        /** Authentication generation; tests replace it to simulate a new sign-in or sign-out. */
+        var authenticationIdentity: String = "fake-auth-session"
+
+        override fun authenticationSessionId(): String = authenticationIdentity
+
         override fun hasSignedInUser(): Boolean = true
 
         override fun currentUserEmail(): String = "user@example.com"
 
-        override fun signOut() = Unit
+        var signOuts = 0
+
+        override fun signOut() {
+            signOuts += 1
+        }
 
         override suspend fun signIn(email: String, password: String): AuthOperationResult =
             AuthOperationResult.Success

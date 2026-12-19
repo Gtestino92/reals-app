@@ -498,6 +498,8 @@ class RealsRootViewModelExternalNotificationTest {
     private class SignedInFirebaseAuthRepository : FirebaseAuthRepository(ContextWrapper(null)) {
         override fun isConfigured(): Boolean = true
 
+        override fun authenticationSessionId(): String = "fake-auth-session"
+
         override fun hasSignedInUser(): Boolean = true
 
         override fun currentUserEmail(): String = "user@example.com"

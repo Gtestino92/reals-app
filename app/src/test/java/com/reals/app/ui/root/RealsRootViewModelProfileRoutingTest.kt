@@ -68,6 +68,39 @@ class RealsRootViewModelProfileRoutingTest {
         assertEquals(questions, renewed.profileQuestions)
         assertEquals(auth.identity, renewed.session.authenticationSessionId)
     }
+    @Test fun `legal read finishing after authentication replacement installs nothing`() = runTest(dispatcher) {
+        val api = FakeRealsApi()
+        val auth = object : com.reals.app.data.repository.FirebaseAuthRepository(android.content.ContextWrapper(null)) {
+            var identity = "original-auth-session"
+            override fun isConfigured() = true
+            override fun hasSignedInUser() = true
+            override fun authenticationSessionId() = identity
+            override fun currentUserEmail() = "user@example.com"
+        }
+        // No legal sample in the bootstrap: the legal gate reads fresh state.
+        api.bootstrapResponse = Response.success(
+            com.reals.app.data.dto.BootstrapResponseDto(
+                account = TestDtos.user(),
+                profile = com.reals.app.data.dto.BootstrapProfileDto(id = "profile-1", userId = "user-1", status = "ACTIVE"),
+            ),
+        )
+        val legalStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseLegal = kotlinx.coroutines.CompletableDeferred<Unit>()
+        api.beforeGetMyLegalStatusResponse = { legalStarted.complete(Unit); releaseLegal.await() }
+        val vm = RealsRootViewModel(rootViewModelTestDependencies(api, authRepositoryOverride = auth), autoRefreshSession = false)
+
+        vm.refreshSession()
+        runCurrent()
+        legalStarted.await()
+        auth.identity = "replacement-auth-session"
+        val newer = RealsRootUiState.Login(error = "newer session")
+        vm.setState(newer)
+        releaseLegal.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(newer, vm.uiState.value)
+    }
+
     @Test fun `collector preserves compatible renewal and clears new authentication`() = runTest {
         val vm = viewModel(FakeRealsApi())
         vm.setState(RealsRootUiState.Ready(session = TestDomain.session(), editingActiveProfile = true))

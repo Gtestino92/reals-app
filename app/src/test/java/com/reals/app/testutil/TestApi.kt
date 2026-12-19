@@ -219,6 +219,9 @@ class FakeRealsApi : RealsApi {
     var getMeResponse: Response<UserResponseDto>? = null
     /** Overrides the bootstrap response derived from the account, profile and legal fakes. */
     var bootstrapResponse: Response<BootstrapResponseDto>? = null
+    var beforeGetBootstrapResponse: suspend () -> Unit = {}
+    var beforeGetMyLegalStatusResponse: suspend () -> Unit = {}
+    var beforeProvisionMeResponse: suspend () -> Unit = {}
     var banAppealResponse: Response<BanAppealResponseDto> =
         Response.success(BanAppealResponseDto(status = "AVAILABLE", banActive = true))
     var submitBanAppealResponse: Response<Unit> = Response.success(Unit)
@@ -309,13 +312,17 @@ class FakeRealsApi : RealsApi {
     override suspend fun ping(): Response<PingResponseDto> = record("ping", null) { pingResponse }
 
     override suspend fun provisionMe(authorization: String): Response<UserResponseDto> =
-        record("provisionMe", authorization) { provisionMeResponse ?: userResponse }
+        record("provisionMe", authorization, beforeResponse = beforeProvisionMeResponse) {
+            provisionMeResponse ?: userResponse
+        }
 
     override suspend fun getMe(authorization: String): Response<UserResponseDto> =
         record("getMe", authorization) { getMeResponse ?: userResponse }
 
     override suspend fun getBootstrap(authorization: String): Response<BootstrapResponseDto> =
-        record("getBootstrap", authorization) { bootstrapResponse ?: derivedBootstrapResponse() }
+        record("getBootstrap", authorization, beforeResponse = beforeGetBootstrapResponse) {
+            bootstrapResponse ?: derivedBootstrapResponse()
+        }
 
     /**
      * Mirrors the backend composition: account as in GET /api/me (including its
@@ -473,7 +480,7 @@ class FakeRealsApi : RealsApi {
         record("getCurrentLegalDocuments", null) { currentLegalDocumentsResponse }
 
     override suspend fun getMyLegalStatus(authorization: String): Response<LegalStatusResponseDto> =
-        record("getMyLegalStatus", authorization) { legalStatusResponse }
+        record("getMyLegalStatus", authorization, beforeResponse = beforeGetMyLegalStatusResponse) { legalStatusResponse }
 
     override suspend fun recordMyLegalDocumentAction(
         authorization: String,
