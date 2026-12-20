@@ -46,6 +46,8 @@ private fun HomeNextStepItem.activeSecondChatPresentation(
     val expiresAt = secondChatExpiresAtInstant()
     val state = when {
         expiresAt != null && !now.isBefore(expiresAt) -> SecondChatHomeState.Expired
+        // A participant who has not joined may enter only before the cutoff (equality closes it).
+        isEntryClosedForUnjoinedParticipant(now) -> SecondChatHomeState.Expired
         availableAt == null || now.isBefore(availableAt) -> SecondChatHomeState.Waiting
         else -> SecondChatHomeState.Open
     }
@@ -93,6 +95,28 @@ private fun HomeNextStepItem.SecondChatReadOnly.readOnlySecondChatPresentation(
         primaryCtaLabel = if (state == SecondChatHomeState.ReadOnly) "Ver segundo chat" else null,
     )
 }
+
+/**
+ * Backend contract (`docs/commons/api.md`, Home second-chat next steps): a participant who
+ * has not joined may enter only while `serverTime < entryClosesAt`; a joined participant
+ * (`ON_TIME`, `LATE`) keeps the conversation until the absolute expiry. Home compares with
+ * the same device clock it uses for `availableAt` and `expiresAt`. The cutoff applies only
+ * to a known unjoined attendance (`PENDING`, `NO_SHOW`) with a parseable `entryClosesAt`;
+ * a missing, unknown or malformed value keeps the absolute-expiry behavior, and the chat
+ * screen and backend still enforce the cutoff.
+ */
+internal fun HomeNextStepItem.isEntryClosedForUnjoinedParticipant(now: Instant): Boolean {
+    val (entryClosesAt, attendance) = when (this) {
+        is HomeNextStepItem.SecondChatScheduled -> entryClosesAt to myAttendanceStatus
+        is HomeNextStepItem.SecondChatAvailable -> entryClosesAt to myAttendanceStatus
+        else -> return false
+    }
+    if (attendance?.uppercase() !in UNJOINED_SECOND_CHAT_ATTENDANCE) return false
+    val cutoff = entryClosesAt.toInstantOrNull() ?: return false
+    return !now.isBefore(cutoff)
+}
+
+private val UNJOINED_SECOND_CHAT_ATTENDANCE = setOf("PENDING", "NO_SHOW")
 
 internal fun HomeNextStepItem.secondChatAvailableAt(): String? =
     when (this) {
