@@ -27,6 +27,7 @@ import com.reals.app.testutil.TestDtos
 import com.reals.app.testutil.backendErrorResponse
 import com.reals.app.testutil.testApiExecutor
 import com.reals.app.testutil.testJson
+import com.reals.app.ui.matchmaking.HomeActionItem
 import com.reals.app.ui.matchmaking.HomeUiMapper
 import com.reals.app.ui.matchmaking.LocalHiddenInteractions
 import kotlinx.coroutines.CompletableDeferred
@@ -882,6 +883,86 @@ class HomeOwnershipReconciliationTest {
 
         assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls)
         assertEquals(MatchmakingSearchUiPhase.Searching, (state.value as RealsRootUiState.Ready).home.matchmakingSearchPhase)
+    }
+
+    // -- R1b/R2b: shared engagement gate ----------------------------------------------------
+
+    @Test
+    fun `held silent snapshot with a first chat installs onto the new surface without entering it`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 9, serverTime = T))
+            homeSnapshotResponseQueue += snapshotDto(version = 9, home = homeDto(inQueue = false, withFirstChat = true))
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3).onSurface(HomeSurface.Overview))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.pollHomeStateSilently()
+        runCurrent()
+        // The status read finished and the snapshot is held; the user switches to Activity.
+        coordinator.showHomeSurface(HomeSurface.Pending)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
+        assertTrue(openedFirstChats.isEmpty())
+        assertEquals(HomeSurface.Pending, ready.home.surface)
+        assertEquals(9L, ready.home.homeStatusVersion)
+        assertTrue(ready.home.screenModel!!.pendingActions.any { it is HomeActionItem.FirstChat })
+    }
+
+    @Test
+    fun `silent snapshot with a first chat is not entered while queue reconciliation remains`() = runTest {
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 9, serverTime = T))
+            homeSnapshotResponseQueue += snapshotDto(version = 9, home = homeDto(inQueue = false, withFirstChat = true))
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3, reconcile = HomeReconcileNeed.Queue))
+
+        coordinator(api, state, this).pollHomeStateSilently()
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertTrue(openedFirstChats.isEmpty())
+        assertEquals(HomeReconcileNeed.Queue, ready.home.homeReconcile)
+        assertEquals(9L, ready.home.homeStatusVersion)
+        assertTrue(ready.home.screenModel!!.pendingActions.any { it is HomeActionItem.FirstChat })
+    }
+
+    @Test
+    fun `uncertain admission whose confirmed follow-up shows a first chat keeps it on Home`() = runTest {
+        val api = FakeRealsApi().apply {
+            enqueueResponse = backendErrorResponse(503, "UNAVAILABLE")
+            homeSnapshotResponseQueue += snapshotDto(version = 4, home = homeDto(inQueue = false, withFirstChat = true))
+            queueStatusResponse = Response.success(TestDtos.queueStatus(inQueue = false))
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3))
+
+        coordinator(api, state, this).enqueueMatchmaking(location)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot", "getMatchmakingQueueStatus"), api.calls)
+        assertTrue(openedFirstChats.isEmpty())
+        assertEquals(HomeReconcileNeed.Queue, ready.home.homeReconcile)
+        assertTrue(ready.home.screenModel!!.pendingActions.any { it is HomeActionItem.FirstChat })
+    }
+
+    @Test
+    fun `healthy silent snapshot with a first chat still enters it`() = runTest {
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 9, serverTime = T))
+            homeSnapshotResponseQueue += snapshotDto(version = 9, home = homeDto(inQueue = false, withFirstChat = true))
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3))
+
+        coordinator(api, state, this).pollHomeStateSilently()
+        advanceUntilIdle()
+
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
+        assertEquals(1, openedFirstChats.size)
     }
 
     // -- Helpers ------------------------------------------------------------------------------
