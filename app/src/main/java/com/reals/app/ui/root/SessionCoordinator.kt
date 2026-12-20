@@ -837,7 +837,7 @@ internal class SessionCoordinator(
         if (!isCurrentAuthentication(generation)) return
         when (verification) {
             LocalFirebaseEmailVerificationResult.Verified -> {
-                registerPushTokenBestEffort()
+                registerPushTokenBestEffort(generation)
                 synchronized(loadedSessionGenerations) { loadedSessionGenerations[session] = generation }
                 onLoaded(session)
             }
@@ -1011,9 +1011,12 @@ internal class SessionCoordinator(
         )
     }
 
-    private fun registerPushTokenBestEffort() {
+    /** The token read is asynchronous: a replaced authentication registers nothing for this session. */
+    private fun registerPushTokenBestEffort(generation: String) {
         scope.launch {
-            pushTokenRegistrationService.registerCurrentTokenIfPossible()
+            pushTokenRegistrationService.registerCurrentTokenIfPossible(
+                isCurrent = { isCurrentAuthentication(generation) },
+            )
         }
     }
 

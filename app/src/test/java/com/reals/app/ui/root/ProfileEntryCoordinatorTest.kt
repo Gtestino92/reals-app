@@ -44,6 +44,42 @@ class ProfileEntryCoordinatorTest {
     }
 
     @Test
+    fun `replaced authentication during the draft Home read stops the entry before photos`() = runBlocking {
+        var current = true
+        var pending: ProfileEntryResult.ShowReady? = null
+        api.homeResponse = Response.success(emptyDraftHome())
+        api.beforeGetHomeResponse = { current = false }
+
+        val result = coordinator.enter(
+            session = inactiveProfileSession(),
+            onPending = { pending = it },
+            isCurrent = { current },
+        )
+
+        assertEquals(ProfileEntryResult.Obsolete, result)
+        assertEquals(null, pending)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
+    }
+
+    @Test
+    fun `replaced authentication during the photo read returns obsolete instead of photos`() = runBlocking {
+        var current = true
+        api.homeResponse = Response.success(emptyDraftHome())
+        api.photosResponse = backendErrorResponse(410, "ACCOUNT_DELETED", "deleted")
+        api.beforeGetProfilePhotosResponse = { current = false }
+
+        val result = coordinator.enter(
+            session = inactiveProfileSession(),
+            onPending = {},
+            isCurrent = { current },
+        )
+
+        // Not even a deletion route is produced for the replaced session.
+        assertEquals(ProfileEntryResult.Obsolete, result)
+        assertEquals(listOf("getHomeSnapshot", "getMyProfilePhotos"), api.calls)
+    }
+
+    @Test
     fun `missing profile returns ready state`() = runBlocking {
         val session = TestDomain.session().copy(profileSnapshot = ProfileSnapshot.Missing)
 

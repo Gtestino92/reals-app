@@ -1182,20 +1182,49 @@ class RealsRootViewModelPollingGuardTest {
     }
 
     @Test
-    fun `open scheduling read overlapping a refresh installs only the newest screen result`() = runTest(dispatcher) {
-        val api = FakeRealsApi()
-        val viewModel = viewModel(api)
-        viewModel.setState(RealsRootUiState.Ready(TestDomain.session()))
+    fun `refresh during the initial scheduling read is deduplicated so results cannot install out of order`() =
+        runTest(dispatcher) {
+            val openReadStarted = CompletableDeferred<Unit>()
+            val releaseOpenRead = CompletableDeferred<Unit>()
+            var reads = 0
+            val api = FakeRealsApi().apply {
+                // Read n answers round n + 1. Only the first (initial) read is held, so an
+                // overlapping refresh would answer a newer round first and then be overwritten.
+                beforeGetConnectionNegotiationResponse = {
+                    val read = ++reads
+                    if (read == 1) {
+                        openReadStarted.complete(Unit)
+                        releaseOpenRead.await()
+                    }
+                    negotiationResponse = Response.success(
+                        TestDtos.negotiation("PENDING").copy(roundNumber = read + 1),
+                    )
+                }
+            }
+            val viewModel = viewModel(api)
+            viewModel.setState(RealsRootUiState.Ready(TestDomain.session()))
 
-        viewModel.openScheduling("connection-1", "match-1", "Alex")
-        viewModel.refreshScheduling()
-        advanceUntilIdle()
+            viewModel.openScheduling("connection-1", "match-1", "Alex")
+            runCurrent()
+            openReadStarted.await()
+            viewModel.refreshScheduling()
+            viewModel.refreshScheduling(silent = true)
+            advanceUntilIdle()
+            assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
+            assertEquals(true, (viewModel.uiState.value as RealsRootUiState.Scheduling).loading)
 
-        val state = viewModel.uiState.value as RealsRootUiState.Scheduling
-        assertEquals(false, state.loading)
-        assertEquals(false, state.reconcileRequired)
-        assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
-    }
+            releaseOpenRead.complete(Unit)
+            advanceUntilIdle()
+            val opened = viewModel.uiState.value as RealsRootUiState.Scheduling
+            assertEquals(false, opened.loading)
+            assertEquals(2, opened.negotiation?.roundNumber)
+
+            // After the initial read, a refresh reads again and installs the newer round.
+            viewModel.refreshScheduling()
+            advanceUntilIdle()
+            assertEquals(2, api.calls.count { it == "getConnectionSchedulingSnapshot" })
+            assertEquals(3, (viewModel.uiState.value as RealsRootUiState.Scheduling).negotiation?.roundNumber)
+        }
 
     private fun schedulingState(
         connectionId: String = "connection-1",

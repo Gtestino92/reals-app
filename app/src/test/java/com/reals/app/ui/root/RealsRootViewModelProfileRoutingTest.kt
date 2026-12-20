@@ -101,6 +101,85 @@ class RealsRootViewModelProfileRoutingTest {
         assertEquals(newer, vm.uiState.value)
     }
 
+    @Test fun `delayed post-legal draft Home after authentication replacement neither installs nor routes`() =
+        runTest(dispatcher) {
+            val (vm, auth, api) = draftBootstrapViewModel()
+            api.homeResponse = Response.success(draftHomeWithFirstChat())
+            val homeStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val releaseHome = kotlinx.coroutines.CompletableDeferred<Unit>()
+            api.beforeGetHomeResponse = { homeStarted.complete(Unit); releaseHome.await() }
+
+            vm.refreshSession()
+            runCurrent()
+            homeStarted.await()
+            auth.identity = "replacement-auth-session"
+            val newer = RealsRootUiState.Login(error = "newer session")
+            vm.setState(newer)
+            releaseHome.complete(Unit)
+            advanceUntilIdle()
+
+            // The preloaded draft Home would otherwise publish and enter the first chat.
+            assertEquals(newer, vm.uiState.value)
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
+            assertEquals(0, api.calls.count { it == "getMyProfilePhotos" })
+        }
+
+    @Test fun `delayed post-legal photos after authentication replacement install nothing`() = runTest(dispatcher) {
+        val (vm, auth, api) = draftBootstrapViewModel()
+        api.homeResponse = Response.success(emptyDraftHome())
+        val photosStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releasePhotos = kotlinx.coroutines.CompletableDeferred<Unit>()
+        api.beforeGetProfilePhotosResponse = { photosStarted.complete(Unit); releasePhotos.await() }
+
+        vm.refreshSession()
+        runCurrent()
+        photosStarted.await()
+        assertTrue((vm.uiState.value as RealsRootUiState.Ready).photos.loadingPhotos)
+        auth.identity = "replacement-auth-session"
+        val newer = RealsRootUiState.Login(error = "newer session")
+        vm.setState(newer)
+        releasePhotos.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(newer, vm.uiState.value)
+    }
+
+    @Test fun `post-legal draft entry without authentication change still reaches Home`() = runTest(dispatcher) {
+        val (vm, _, api) = draftBootstrapViewModel()
+        api.homeResponse = Response.success(draftHomeWithVisualReview())
+
+        vm.refreshSession()
+        advanceUntilIdle()
+
+        val ready = vm.uiState.value as RealsRootUiState.Ready
+        assertEquals(ProfileStatus.Draft, ready.currentProfile().status)
+        assertTrue(ready.home.screenModel?.pendingActions?.isNotEmpty() == true)
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
+    }
+
+    private class MutableIdentityAuth : com.reals.app.data.repository.FirebaseAuthRepository(android.content.ContextWrapper(null)) {
+        var identity = "original-auth-session"
+        override fun isConfigured() = true
+        override fun hasSignedInUser() = true
+        override fun authenticationSessionId() = identity
+        override fun currentUserEmail() = "user@example.com"
+    }
+
+    /** A DRAFT owner whose bootstrap carries no legal sample, so legal and profile entry read fresh state. */
+    private fun draftBootstrapViewModel(): Triple<RealsRootViewModel, MutableIdentityAuth, FakeRealsApi> {
+        val api = FakeRealsApi()
+        val auth = MutableIdentityAuth()
+        api.profileResponse = Response.success(TestDtos.profile(status = "DRAFT"))
+        api.bootstrapResponse = Response.success(
+            com.reals.app.data.dto.BootstrapResponseDto(
+                account = TestDtos.user(),
+                profile = com.reals.app.data.dto.BootstrapProfileDto(id = "profile-1", userId = "user-1", status = "DRAFT"),
+            ),
+        )
+        val vm = RealsRootViewModel(rootViewModelTestDependencies(api, authRepositoryOverride = auth), autoRefreshSession = false)
+        return Triple(vm, auth, api)
+    }
+
     @Test fun `reopening profile or search management retires feedback from an earlier visit`() = runTest(dispatcher) {
         val vm = RealsRootViewModel(rootViewModelTestDependencies(FakeRealsApi()), autoRefreshSession = false)
         val stale = RealsRootUiState.Ready(TestDomain.session()).let {

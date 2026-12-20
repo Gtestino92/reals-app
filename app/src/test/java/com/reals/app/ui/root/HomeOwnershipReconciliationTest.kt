@@ -192,6 +192,324 @@ class HomeOwnershipReconciliationTest {
         assertNull(ready.home.homeError)
     }
 
+    // -- R1a: Ready-to-Ready navigation ----------------------------------------------------
+
+    @Test
+    fun `delayed foreground success after Activity Back keeps the newer surface and unrelated state`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 9)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3).onSurface(HomeSurface.Pending))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        // System Back on Activity, then an unrelated same-owner update.
+        coordinator.showHomeSurface(HomeSurface.Overview)
+        val saved = ProfileManagementState(profileUpdateMessage = "Guardado")
+        state.value = (state.value as RealsRootUiState.Ready).copy(profileOp = saved)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(HomeSurface.Overview, ready.home.surface)
+        assertEquals(saved, ready.profileOp)
+        assertEquals(9L, ready.home.homeStatusVersion)
+        assertEquals(false, ready.home.homeLoading)
+    }
+
+    @Test
+    fun `delayed foreground failure after switching to Activity keeps Activity`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += backendErrorResponse(500, "SERVER_ERROR")
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val start = readyWith(version = 3)
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        coordinator.showHomeSurface(HomeSurface.Pending)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(HomeSurface.Pending, ready.home.surface)
+        assertSame(start.home.homeState, ready.home.homeState)
+        assertEquals(HomeReconcileNeed.Home, ready.home.homeReconcile)
+        assertNotNull(ready.home.homeError)
+    }
+
+    @Test
+    fun `navigating away during a foreground read skips automatic engagement entry`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 9, home = homeDto(inQueue = false, withFirstChat = true))
+            homeSnapshotResponseQueue += snapshotDto(version = 9, home = homeDto(inQueue = false, withFirstChat = true))
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3, inQueue = true))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        coordinator.showHomeSurface(HomeSurface.Pending)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertTrue(openedFirstChats.isEmpty())
+        assertEquals(HomeSurface.Pending, ready.home.surface)
+        assertEquals(9L, ready.home.homeStatusVersion)
+
+        // Control: without navigation the same read enters the engagement.
+        state.value = readyWith(version = 3, inQueue = true)
+        coordinator.refreshHomeState()
+        advanceUntilIdle()
+        assertEquals(1, openedFirstChats.size)
+    }
+
+    @Test
+    fun `opening profile management during a foreground read keeps management open`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 9)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        state.value = (state.value as RealsRootUiState.Ready).copy(
+            editingActiveProfile = true,
+            profileManagementDestination = ProfileManagementDestination.Profile,
+        )
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertTrue(ready.editingActiveProfile)
+        assertEquals(ProfileManagementDestination.Profile, ready.profileManagementDestination)
+        assertEquals(9L, ready.home.homeStatusVersion)
+    }
+
+    @Test
+    fun `profile management return after reopening management neither closes it nor starts the fallback read`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            // A version change does not confirm the retained Home: a fallback read would follow.
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 8, serverTime = T))
+            beforeGetHomeStatusResponse = { gate.await() }
+        }
+        val start = readyWith(version = 7).copy(
+            editingActiveProfile = true,
+            profileManagementDestination = ProfileManagementDestination.Profile,
+        )
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.closeProfileManagementWithHomeReload(start)
+        runCurrent()
+        state.value = (state.value as RealsRootUiState.Ready).copy(
+            profileManagementDestination = ProfileManagementDestination.Search,
+        )
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(listOf("getHomeStatus"), api.calls)
+        assertTrue(ready.editingActiveProfile)
+        assertEquals(ProfileManagementDestination.Search, ready.profileManagementDestination)
+        assertEquals(false, ready.home.homeLoading)
+        assertSame(start.home.homeState, ready.home.homeState)
+        assertEquals(HomeReconcileNeed.Home, ready.home.homeReconcile)
+    }
+
+    @Test
+    fun `profile management return full read after reopening management installs Home without closing it`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 9)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val start = readyWith(version = 7, reconcile = HomeReconcileNeed.Home).copy(
+            editingActiveProfile = true,
+            profileManagementDestination = ProfileManagementDestination.Profile,
+        )
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.closeProfileManagementWithHomeReload(start)
+        runCurrent()
+        state.value = (state.value as RealsRootUiState.Ready).copy(
+            profileManagementDestination = ProfileManagementDestination.Search,
+        )
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertTrue(ready.editingActiveProfile)
+        assertEquals(ProfileManagementDestination.Search, ready.profileManagementDestination)
+        assertEquals(9L, ready.home.homeStatusVersion)
+        assertEquals(HomeReconcileNeed.None, ready.home.homeReconcile)
+    }
+
+    @Test
+    fun `owner change after an unsettled first foreground read sends no second read`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 4, reconciled = false)
+            homeSnapshotResponseQueue += snapshotDto(version = 5)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        val replacement = readyWith(version = 3, session = replacementSession)
+        state.value = replacement
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
+        assertSame(replacement, state.value)
+    }
+
+    @Test
+    fun `owner change after an unsettled first poll read sends no second read`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 4, serverTime = T))
+            homeSnapshotResponseQueue += snapshotDto(version = 4, reconciled = false)
+            homeSnapshotResponseQueue += snapshotDto(version = 5)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val start = readyWith(version = 3)
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.pollHomeStateSilently()
+        runCurrent()
+        val replacement = start.copy(session = replacementSession)
+        state.value = replacement
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
+        assertSame(replacement, state.value)
+    }
+
+    @Test
+    fun `replaced authentication discards a foreground read and its follow-up`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var authenticationLive = true
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 4, reconciled = false)
+            homeSnapshotResponseQueue += snapshotDto(version = 5)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val start = readyWith(version = 3)
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this, isSessionCurrent = { authenticationLive })
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        val loading = state.value
+        authenticationLive = false
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
+        assertSame(loading, state.value)
+    }
+
+    @Test
+    fun `cancellation pending during the admission follow-up read suppresses automatic entry`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            enqueueResponse = Response.success(TestDtos.queueStatus(inQueue = true))
+            // Matched while the follow-up read was in flight.
+            homeSnapshotResponseQueue += snapshotDto(version = 4, home = homeDto(inQueue = false, withFirstChat = true))
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.enqueueMatchmaking(location)
+        runCurrent()
+        coordinator.cancelMatchmakingSearch()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(openedFirstChats.isEmpty())
+        // No membership remains, so nothing is left; the engagement stays visible on Home.
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls)
+        assertEquals(4L, (state.value as RealsRootUiState.Ready).home.homeStatusVersion)
+    }
+
+    @Test
+    fun `cancellation pending during the admission follow-up read leaves after it`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var reads = 0
+        val api = FakeRealsApi().apply {
+            enqueueResponse = Response.success(TestDtos.queueStatus(inQueue = true))
+            leaveQueueResponse = Response.success(TestDtos.queueStatus(inQueue = false))
+            homeSnapshotResponseQueue += snapshotDto(version = 4, home = homeDto(inQueue = true))
+            homeSnapshotResponseQueue += snapshotDto(version = 5, home = homeDto(inQueue = false))
+            beforeGetHomeResponse = { if (++reads == 1) gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.enqueueMatchmaking(location)
+        runCurrent()
+        coordinator.cancelMatchmakingSearch()
+        runCurrent()
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(
+            listOf("enqueueMatchmaking", "getHomeSnapshot", "leaveMatchmakingQueue", "getHomeSnapshot"),
+            api.calls,
+        )
+        assertEquals(MatchmakingSearchUiPhase.Idle, ready.home.matchmakingSearchPhase)
+    }
+
+    @Test
+    fun `late cancellation does not act once a newer Home operation superseded the admission`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var reads = 0
+        val api = FakeRealsApi().apply {
+            enqueueResponse = Response.success(TestDtos.queueStatus(inQueue = true))
+            // The admission follow-up read is held; the newer refresh takes the first response.
+            homeSnapshotResponseQueue += snapshotDto(version = 5, home = homeDto(inQueue = true))
+            homeSnapshotResponseQueue += snapshotDto(version = 4, home = homeDto(inQueue = true))
+            beforeGetHomeResponse = { if (++reads == 1) gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.enqueueMatchmaking(location)
+        runCurrent()
+        coordinator.cancelMatchmakingSearch()
+        coordinator.refreshHomeState()
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // The cancellation belonged to the superseded admission: it neither leaves nor installs.
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot", "getHomeSnapshot"), api.calls)
+        assertEquals(5L, (state.value as RealsRootUiState.Ready).home.homeStatusVersion)
+    }
+
     // -- R2: unsettled snapshots ---------------------------------------------------------
 
     @Test
@@ -217,7 +535,7 @@ class HomeOwnershipReconciliationTest {
     }
 
     @Test
-    fun `persistently unsettled poll installs nothing`() = runTest {
+    fun `persistently unsettled required poll keeps the confirmed Home but requires reconciliation`() = runTest {
         val api = FakeRealsApi().apply {
             homeStatusResponse = Response.success(TestDtos.homeStatus(version = 4, serverTime = T))
             homeSnapshotResponseQueue += snapshotDto(version = 4, reconciled = false)
@@ -230,6 +548,85 @@ class HomeOwnershipReconciliationTest {
         advanceUntilIdle()
 
         assertEquals(listOf("getHomeStatus", "getHomeSnapshot", "getHomeSnapshot"), api.calls)
+        val ready = state.value as RealsRootUiState.Ready
+        // Confirmed content stays; the status proved it stale, so Search and auto entry are blocked.
+        assertSame(start.home.homeState, ready.home.homeState)
+        assertSame(start.home.screenModel, ready.home.screenModel)
+        assertEquals(3L, ready.home.homeStatusVersion)
+        assertEquals(HomeReconcileNeed.Home, ready.home.homeReconcile)
+        assertSame(HomeSnapshotUnsettled, ready.home.homeError)
+        assertEquals(false, ready.home.homeLoading)
+        assertEquals(MatchmakingSearchUiPhase.Idle, ready.home.matchmakingSearchPhase)
+    }
+
+    @Test
+    fun `failed required poll recovers on a clean status after the refresh need was consumed elsewhere`() = runTest {
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 3, dirty = true, serverTime = T))
+            homeSnapshotResponseQueue += backendErrorResponse(500, "SERVER_ERROR")
+        }
+        val start = readyWith(version = 3)
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.pollHomeStateSilently()
+        advanceUntilIdle()
+        assertEquals(HomeReconcileNeed.Home, (state.value as RealsRootUiState.Ready).home.homeReconcile)
+
+        // Another client consumed the refresh need: same version, clean, no marker.
+        api.homeStatusResponse = Response.success(TestDtos.homeStatus(version = 3, serverTime = T))
+        api.homeSnapshotResponseQueue += snapshotDto(version = 3)
+        coordinator.pollHomeStateSilently()
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot", "getHomeStatus", "getHomeSnapshot"), api.calls)
+        assertEquals(HomeReconcileNeed.None, ready.home.homeReconcile)
+        assertNull(ready.home.homeError)
+    }
+
+    @Test
+    fun `failed required poll keeps the newly advertised boundary`() = runTest {
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 4, nextRefreshAt = T_PLUS_30, serverTime = T))
+            homeSnapshotResponseQueue += backendErrorResponse(503, "UNAVAILABLE")
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3))
+
+        coordinator(api, state, this).pollHomeStateSilently()
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(T_PLUS_30, ready.home.homeRefreshBoundary)
+        assertEquals(HomeReconcileNeed.Home, ready.home.homeReconcile)
+    }
+
+    @Test
+    fun `failed required poll preserves an uncertain queue write`() = runTest {
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = Response.success(TestDtos.homeStatus(version = 4, serverTime = T))
+            homeSnapshotResponseQueue += backendErrorResponse(500, "SERVER_ERROR")
+        }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3, reconcile = HomeReconcileNeed.Queue))
+
+        coordinator(api, state, this).pollHomeStateSilently()
+        advanceUntilIdle()
+
+        assertEquals(HomeReconcileNeed.Queue, (state.value as RealsRootUiState.Ready).home.homeReconcile)
+    }
+
+    @Test
+    fun `failed status read changes nothing`() = runTest {
+        val api = FakeRealsApi().apply {
+            homeStatusResponse = backendErrorResponse(503, "UNAVAILABLE")
+        }
+        val start = readyWith(version = 3)
+        val state = MutableStateFlow<RealsRootUiState>(start)
+
+        coordinator(api, state, this).pollHomeStateSilently()
+        advanceUntilIdle()
+
+        assertEquals(listOf("getHomeStatus"), api.calls)
         assertSame(start, state.value)
     }
 
@@ -549,10 +946,13 @@ class HomeOwnershipReconciliationTest {
     /** Same user, new authentication session (sign-in again). */
     private val replacementSession = TestDomain.session().copy(authenticationSessionId = "replacement-auth-session")
 
+    private fun RealsRootUiState.Ready.onSurface(surface: HomeSurface) = copy(home = home.copy(surface = surface))
+
     private fun coordinator(
         api: FakeRealsApi,
         state: MutableStateFlow<RealsRootUiState>,
         scope: CoroutineScope,
+        isSessionCurrent: (ProvisionedSession) -> Boolean = { true },
     ): HomeCoordinator {
         val tokenProvider = FakeAuthTokenProvider()
         val meRepository = MeRepository(api, tokenProvider, testApiExecutor())
@@ -573,6 +973,7 @@ class HomeOwnershipReconciliationTest {
             onOpenFirstChat = { _, matchId, _ -> openedFirstChats += matchId },
             onOpenSecondChat = { _, _, _, _ -> },
             onReloadActiveSession = { user -> sessionReloads += user.id },
+            isSessionCurrent = isSessionCurrent,
         )
     }
 

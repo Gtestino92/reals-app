@@ -17,17 +17,20 @@
 
 ## Retained behavior
 
-- **Activity Back while Home loads.** The Activity Back buttons stay disabled during a foreground Home load because that
-  install copies the state captured at the start of the load and would revert a surface switch. The system Back gesture
-  is not gated and has the same race (open gap).
+- **Activity Back while Home loads.** The Activity Back buttons stay disabled during a foreground Home load. Since the
+  R1a follow-up, a delayed Home result no longer reverts a surface switch, the system Back gesture or a profile
+  management open/close: it installs only Home data onto the latest state, keeps newer same-owner changes and does not
+  enter an engagement after the user navigated (covered by `HomeOwnershipReconciliationTest`).
 - **Profile editor lock while photos reload.** The shared busy state includes photo loading because profile activation
   depends on photo metadata; separating the gates needs an activation-specific rule (open gap).
 - **Home management lock while returning to Home.** Intentional: profile management is locked while the Home status
   check or reload decides whether the retained Home is current.
 - **Two Back actions** on profile management and Activity (header and bottom button). Changing it is a visual
   redesign, outside this task.
-- **Silent Home polling** never shows loading and fails silently; returning from profile management reuses a verified
-  Home after one status read.
+- **Silent Home polling** never shows loading. A failed status read changes nothing; when the status proved Home stale
+  and the snapshot then fails or does not settle, the confirmed Home stays visible with its error and "Reintentar
+  estado", and Search stays blocked until a later read confirms Home. Returning from profile management reuses a
+  verified Home after one status read.
 - **Suspension retry, ban-appeal refresh and password-reset messages** keep their current presentation.
 
 ## Open gaps
