@@ -1,5 +1,8 @@
 package com.reals.app.ui.matchmaking
 
+import com.reals.app.core.time.ServerClockSnapshot
+import com.reals.app.data.mapper.toDomain
+import com.reals.app.testutil.TestDtos
 import java.time.OffsetDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -159,13 +162,25 @@ class HomeSecondChatAvailabilityTest {
         assertNull(presentation?.primaryCtaLabel)
     }
 
-    // -- Entry cutoff (entryClosesAt) -------------------------------------------------------
+    // -- Entry cutoff (entryClosesAt), backend clock + monotonic elapsed time ------------------
+
+    /** Backend clock of the Home snapshot: 18:10 at monotonic receipt time [RECEIVED_AT]. */
+    private val serverClock = ServerClockSnapshot(
+        serverTimeEpochMillis = millis("2026-06-20T18:10:00-03:00"),
+        receivedAtElapsedRealtimeMillis = RECEIVED_AT,
+    )
+
+    /** The monotonic reading at which the backend clock reaches [serverTime]. */
+    private fun elapsedAt(serverTime: String): Long = RECEIVED_AT + (millis(serverTime) - serverClock.serverTimeEpochMillis)
+
+    /** Device wall clock after availableAt and well before the absolute expiry. */
+    private val deviceNow = millis("2026-06-20T18:12:00-03:00")
 
     @Test
     fun `unjoined participant can enter just before the entry cutoff`() {
         val item = cutoffSecondChat(attendance = "PENDING")
 
-        val presentation = item.secondChatHomePresentation(millis("2026-06-20T18:19:59.999-03:00"))
+        val presentation = item.secondChatHomePresentation(deviceNow, elapsedAt("2026-06-20T18:19:59.999-03:00"))
 
         assertEquals(SecondChatHomeState.Open, presentation?.state)
         assertTrue(presentation?.canOpenChat == true)
@@ -175,31 +190,57 @@ class HomeSecondChatAvailabilityTest {
     @Test
     fun `unjoined participant cannot enter exactly at the entry cutoff`() {
         val item = cutoffSecondChat(attendance = "PENDING")
+        val atCutoff = elapsedAt("2026-06-20T18:20:00-03:00")
 
-        val presentation = item.secondChatHomePresentation(millis("2026-06-20T18:20:00-03:00"))
+        val presentation = item.secondChatHomePresentation(deviceNow, atCutoff)
 
         assertEquals(SecondChatHomeState.Expired, presentation?.state)
         assertFalse(presentation?.canOpenChat == true)
         assertFalse(presentation?.canOpenPartnerProfile == true)
         assertEquals("Segundo chat vencido", presentation?.primaryCtaLabel)
-        assertEquals("La ventana para entrar terminó.", item.homeNextStepBody(millis("2026-06-20T18:20:00-03:00")))
+        assertFalse(item.canOpenSecondChatNow(deviceNow, atCutoff))
+    }
+
+    @Test
+    fun `a device clock ahead of the backend never closes the entry early`() {
+        val item = cutoffSecondChat(attendance = "PENDING")
+        // The device reads 18:40 (after the cutoff) while the backend clock is at 18:15.
+        val presentation = item.secondChatHomePresentation(
+            millis("2026-06-20T18:40:00-03:00"),
+            elapsedAt("2026-06-20T18:15:00-03:00"),
+        )
+
+        assertEquals(SecondChatHomeState.Open, presentation?.state)
+    }
+
+    @Test
+    fun `a device clock behind the backend never keeps the entry open`() {
+        val item = cutoffSecondChat(attendance = "PENDING")
+        // The device reads 18:05 (before the cutoff) while the backend clock reached 18:25.
+        val presentation = item.secondChatHomePresentation(
+            millis("2026-06-20T18:05:00-03:00"),
+            elapsedAt("2026-06-20T18:25:00-03:00"),
+        )
+
+        assertEquals(SecondChatHomeState.Expired, presentation?.state)
+        assertFalse(presentation?.canOpenChat == true)
     }
 
     @Test
     fun `no-show attendance and available items honor the entry cutoff`() {
-        val now = millis("2026-06-20T18:30:00-03:00")
+        val after = elapsedAt("2026-06-20T18:30:00-03:00")
 
-        assertFalse(cutoffSecondChat(attendance = "NO_SHOW").canOpenSecondChatNow(now))
-        assertFalse(cutoffSecondChat(attendance = "pending", available = true).canOpenSecondChatNow(now))
+        assertFalse(cutoffSecondChat(attendance = "NO_SHOW").canOpenSecondChatNow(deviceNow, after))
+        assertFalse(cutoffSecondChat(attendance = "pending", available = true).canOpenSecondChatNow(deviceNow, after))
     }
 
     @Test
     fun `joined participants keep the ongoing conversation after the entry cutoff`() {
-        val now = millis("2026-06-20T18:30:00-03:00")
+        val after = elapsedAt("2026-06-20T18:30:00-03:00")
 
         for (attendance in listOf("ON_TIME", "LATE")) {
             val item = cutoffSecondChat(attendance = attendance, chatId = "chat-second", chatStatus = "ACTIVE")
-            val presentation = item.secondChatHomePresentation(now)
+            val presentation = item.secondChatHomePresentation(deviceNow, after)
             assertEquals(SecondChatHomeState.Open, presentation?.state)
             assertTrue(presentation?.canOpenChat == true)
         }
@@ -209,17 +250,41 @@ class HomeSecondChatAvailabilityTest {
     fun `joined participant still closes at the absolute expiry`() {
         val item = cutoffSecondChat(attendance = "ON_TIME", chatId = "chat-second", chatStatus = "ACTIVE")
 
-        assertFalse(item.canOpenSecondChatNow(millis("2026-06-20T20:00:00-03:00")))
+        assertFalse(item.canOpenSecondChatNow(millis("2026-06-20T20:00:00-03:00"), elapsedAt("2026-06-20T20:00:00-03:00")))
     }
 
     @Test
-    fun `missing unknown or malformed cutoff data keeps the absolute expiry behavior`() {
-        val now = millis("2026-06-20T18:30:00-03:00")
+    fun `a missing or malformed cutoff or backend clock never authorizes an unjoined entry`() {
+        val before = elapsedAt("2026-06-20T18:12:00-03:00")
+        val unknown = listOf(
+            cutoffSecondChat(attendance = "PENDING", entryClosesAt = null),
+            cutoffSecondChat(attendance = "PENDING", entryClosesAt = "not-a-date"),
+            cutoffSecondChat(attendance = "NO_SHOW", clock = null),
+            cutoffSecondChat(attendance = "PENDING", available = true, clock = null),
+        )
 
-        assertTrue(cutoffSecondChat(attendance = null).canOpenSecondChatNow(now))
-        assertTrue(cutoffSecondChat(attendance = "FUTURE_STATUS").canOpenSecondChatNow(now))
-        assertTrue(cutoffSecondChat(attendance = "PENDING", entryClosesAt = null).canOpenSecondChatNow(now))
-        assertTrue(cutoffSecondChat(attendance = "PENDING", entryClosesAt = "not-a-date").canOpenSecondChatNow(now))
+        for (item in unknown) {
+            val presentation = item.secondChatHomePresentation(deviceNow, before)
+            assertEquals(SecondChatHomeState.Preparing, presentation?.state)
+            assertFalse(presentation?.canOpenChat == true)
+            // The card stays visible (not reported as expired) and the partner profile stays available.
+            assertTrue(presentation?.canOpenPartnerProfile == true)
+            assertFalse(presentation?.canDismiss == true)
+        }
+        // Before availableAt it still shows the agreed time.
+        assertEquals(
+            SecondChatHomeState.Waiting,
+            cutoffSecondChat(attendance = "PENDING", clock = null)
+                .secondChatHomePresentation(millis("2026-06-20T17:50:00-03:00"), before)?.state,
+        )
+    }
+
+    @Test
+    fun `a missing or unknown attendance keeps the previous absolute expiry behavior`() {
+        val after = elapsedAt("2026-06-20T18:30:00-03:00")
+
+        assertTrue(cutoffSecondChat(attendance = null).canOpenSecondChatNow(deviceNow, after))
+        assertTrue(cutoffSecondChat(attendance = "FUTURE_STATUS", clock = null).canOpenSecondChatNow(deviceNow, after))
     }
 
     @Test
@@ -238,7 +303,10 @@ class HomeSecondChatAvailabilityTest {
             myAttendanceStatus = "PENDING",
         )
 
-        val presentation = readOnly.secondChatHomePresentation(millis("2026-06-20T21:00:00-03:00"))
+        val presentation = readOnly.secondChatHomePresentation(
+            millis("2026-06-20T21:00:00-03:00"),
+            elapsedAt("2026-06-20T21:00:00-03:00"),
+        )
 
         assertEquals(SecondChatHomeState.ReadOnly, presentation?.state)
         assertTrue(presentation?.canOpenChat == true)
@@ -246,9 +314,32 @@ class HomeSecondChatAvailabilityTest {
 
     @Test
     fun `a closed entry stops the availability clock`() {
-        val model = emptyHomeScreenModel().copy(nextSteps = listOf(cutoffSecondChat(attendance = "PENDING")))
+        // A clock received "in the future" of any monotonic reading is frozen at its server time.
+        val frozenAtCutoff = ServerClockSnapshot(millis("2026-06-20T18:20:00-03:00"), Long.MAX_VALUE / 2)
+        val closed = emptyHomeScreenModel().copy(
+            nextSteps = listOf(cutoffSecondChat(attendance = "PENDING", clock = frozenAtCutoff)),
+        )
+        val open = emptyHomeScreenModel().copy(
+            nextSteps = listOf(
+                cutoffSecondChat(
+                    attendance = "PENDING",
+                    clock = frozenAtCutoff.copy(serverTimeEpochMillis = millis("2026-06-20T18:19:59-03:00")),
+                ),
+            ),
+        )
 
-        assertFalse(model.shouldPollSecondChatAvailability(millis("2026-06-20T18:20:00-03:00")))
+        assertFalse(closed.shouldPollSecondChatAvailability(deviceNow))
+        assertTrue(open.shouldPollSecondChatAvailability(deviceNow))
+    }
+
+    @Test
+    fun `the Home mapper carries the snapshot backend clock into second chat items`() {
+        val clock = ServerClockSnapshot(serverTimeEpochMillis = 1_000L, receivedAtElapsedRealtimeMillis = 2_000L)
+        val home = TestDtos.home().toDomain().copy(serverClock = clock)
+
+        val model = HomeUiMapper().toScreenModel(home, LocalHiddenInteractions(emptySet(), emptySet()), null)
+
+        assertEquals(clock, model.nextSteps.filterIsInstance<HomeNextStepItem.SecondChatAvailable>().single().serverClock)
     }
 
     private fun cutoffSecondChat(
@@ -257,6 +348,7 @@ class HomeSecondChatAvailabilityTest {
         chatStatus: String? = null,
         entryClosesAt: String? = "2026-06-20T18:20:00-03:00",
         available: Boolean = false,
+        clock: ServerClockSnapshot? = serverClock,
     ): HomeNextStepItem =
         if (available) {
             HomeNextStepItem.SecondChatAvailable(
@@ -270,6 +362,7 @@ class HomeSecondChatAvailabilityTest {
                 durationMinutes = 120,
                 entryClosesAt = entryClosesAt,
                 myAttendanceStatus = attendance,
+                serverClock = clock,
             )
         } else {
             HomeNextStepItem.SecondChatScheduled(
@@ -283,6 +376,7 @@ class HomeSecondChatAvailabilityTest {
                 durationMinutes = 120,
                 entryClosesAt = entryClosesAt,
                 myAttendanceStatus = attendance,
+                serverClock = clock,
             )
         }
 
@@ -304,3 +398,5 @@ class HomeSecondChatAvailabilityTest {
     private fun millis(value: String): Long =
         OffsetDateTime.parse(value).toInstant().toEpochMilli()
 }
+
+private const val RECEIVED_AT = 5_000_000L
