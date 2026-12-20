@@ -200,6 +200,21 @@ data class SecondChatAttendanceResponseDto(
     val lastMessageAt: String? = null,
     val lastMessageSenderId: String? = null,
     val audioPolicy: ChatAudioPolicyResponseDto? = null,
+    /** Optional; only on GET second-chat status once the chat exists. Not a transactional snapshot. */
+    val chatMetadata: SecondChatStatusChatMetadataResponseDto? = null,
+)
+
+@Serializable
+data class SecondChatStatusChatMetadataResponseDto(
+    val id: String,
+    val matchId: String,
+    val connectionId: String? = null,
+    val chatType: String,
+    val status: String,
+    val timeoutAt: String,
+    val expiresAt: String? = null,
+    val endedAt: String? = null,
+    val readOnlyUntil: String? = null,
 )
 
 @Serializable

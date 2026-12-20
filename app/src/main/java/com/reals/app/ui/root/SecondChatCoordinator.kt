@@ -11,13 +11,16 @@ import com.reals.app.domain.model.ChatMessage
 import com.reals.app.domain.model.ChatMessageReactionType
 import com.reals.app.domain.model.ChatReplyTarget
 import com.reals.app.domain.model.ChatStatus
+import com.reals.app.domain.model.ChatType
 import com.reals.app.domain.model.ProvisionedSession
 import com.reals.app.domain.model.SecondChatAttendanceStatus
+import com.reals.app.domain.model.SecondChatChatMetadata
 import com.reals.app.domain.model.SecondChatCompletionDecision
 import com.reals.app.domain.model.SecondChatEndedReason
 import com.reals.app.domain.model.SecondChatResolutionRequestStatus
 import com.reals.app.domain.model.SecondChatResolutionRequestType
 import com.reals.app.domain.model.SecondChatStatus
+import com.reals.app.core.time.backendInstantOrNull
 import java.io.File
 
 internal class SecondChatCoordinator(
@@ -266,7 +269,7 @@ internal class SecondChatCoordinator(
                 val statusResult = dependencies.getStatus(current.connectionId).observePairConflict(current.historyOwner)
                 val statusSnapshot = (statusResult as? ApiResult.Success)?.value?.receivedNow()
                 val messagesResult = readHistory(current, chat.id, cursorBeforeSend)
-                val chatResult = dependencies.getChat(chat.id).observePairConflict(current.historyOwner)
+                val chatResult = readChat(current, chat.id, statusSnapshot?.status)
                 current.copy(
                     lifecycle = statusSnapshot?.let(current.lifecycle::withStatusSnapshot)
                         ?: current.lifecycle,
@@ -320,7 +323,7 @@ internal class SecondChatCoordinator(
                 val statusResult = dependencies.getStatus(current.connectionId).observePairConflict(current.historyOwner)
                 val statusSnapshot = (statusResult as? ApiResult.Success)?.value?.receivedNow()
                 val messagesResult = readHistory(current, chat.id, cursorBeforeSend)
-                val chatResult = dependencies.getChat(chat.id).observePairConflict(current.historyOwner)
+                val chatResult = readChat(current, chat.id, statusSnapshot?.status)
                 current.copy(
                     lifecycle = statusSnapshot?.let(current.lifecycle::withStatusSnapshot)
                         ?: current.lifecycle,
@@ -499,12 +502,21 @@ internal class SecondChatCoordinator(
         silent = true,
     )
 
+    /** At most one chat-detail read; none when the status sample carries valid metadata for the installed chat. */
+    private suspend fun readChat(
+        current: RealsRootUiState.SecondChat,
+        chatId: String,
+        status: SecondChatStatus?,
+    ): ApiResult<Chat> =
+        current.chatFromStatusMetadata(chatId, status)?.let { ApiResult.Success(it) }
+            ?: dependencies.getChat(chatId).observePairConflict(current.historyOwner)
+
     private suspend fun loadChatAndMessages(
         current: RealsRootUiState.SecondChat,
         chatId: String,
         useReactionReconciliationAlternation: Boolean = false,
     ): SecondChatLoadResult {
-        val chatResult = dependencies.getChat(chatId).observePairConflict(current.historyOwner)
+        val chatResult = readChat(current, chatId, current.lifecycle.status)
         val cursor = when {
             current.chat?.id != chatId -> {
                 silentMessagePollingCursor.reset(chatId)
@@ -528,6 +540,68 @@ internal class SecondChatCoordinator(
             )
         )
     }
+}
+
+/**
+ * The installed chat refreshed from a validated status `chatMetadata`, or null when the chat-detail read is
+ * still required: no installed chat of that id (entry), metadata absent (mutation responses, pre-materialization),
+ * or metadata inconsistent with the installed identity or with the attendance view of the same sample. The
+ * status is not a transactional snapshot, so an inconsistent sample falls back to one detail read.
+ */
+internal fun RealsRootUiState.SecondChat.chatFromStatusMetadata(
+    chatId: String,
+    status: SecondChatStatus?,
+): Chat? {
+    val installed = chat?.takeIf { it.id == chatId && it.chatType == ChatType.SecondChat } ?: return null
+    val sample = status ?: return null
+    val metadata = sample.chatMetadata ?: return null
+    if (!metadata.isConsistentWith(sample, chatId, installed, connectionId, matchId)) return null
+    return installed.copy(
+        status = metadata.status,
+        timeoutAt = metadata.timeoutAt,
+        expiresAt = metadata.expiresAt,
+        endedAt = metadata.endedAt,
+        readOnlyUntil = metadata.readOnlyUntil,
+        endedReason = sample.endedReason,
+        lastMessageAt = sample.lastMessageAt,
+        audioPolicy = sample.audioPolicy ?: installed.audioPolicy,
+    )
+}
+
+private fun SecondChatChatMetadata.isConsistentWith(
+    status: SecondChatStatus,
+    chatId: String,
+    installed: Chat,
+    connectionId: String,
+    matchId: String,
+): Boolean {
+    val identity = id == chatId &&
+        status.chatId == chatId &&
+        chatType == ChatType.SecondChat &&
+        this.matchId == matchId &&
+        installed.matchId == matchId &&
+        this.connectionId == connectionId &&
+        status.connectionId == connectionId
+    if (!identity) return false
+    val sampleStatus = status.chatStatus ?: return false
+    if (this.status != sampleStatus) return false
+    val open = when (this.status) {
+        ChatStatus.Active, ChatStatus.Available -> true
+        ChatStatus.Finished, ChatStatus.Expired, ChatStatus.Abandoned,
+        ChatStatus.Cancelled, ChatStatus.Closed -> false
+        is ChatStatus.Unknown -> return false
+    }
+    return sameInstant(timeoutAt, status.absoluteExpiresAt) &&
+        sameInstant(expiresAt, status.absoluteExpiresAt) &&
+        sameInstant(endedAt, status.endedAt) &&
+        sameInstant(readOnlyUntil, status.readOnlyUntil) &&
+        (!open || (endedAt == null && readOnlyUntil == null))
+}
+
+private fun sameInstant(left: String?, right: String?): Boolean {
+    if (left == null || right == null) return left == right
+    val leftInstant = backendInstantOrNull(left) ?: return false
+    return leftInstant == backendInstantOrNull(right)
 }
 
 private fun RealsRootUiState.SecondChat.pendingSecondChatAction(

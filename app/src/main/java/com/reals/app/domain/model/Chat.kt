@@ -305,6 +305,20 @@ data class SecondChatStatus(
     val lastMessageAt: String?,
     val lastMessageSenderId: String?,
     val audioPolicy: ChatAudioPolicy? = null,
+    val chatMetadata: SecondChatChatMetadata? = null,
+)
+
+/** Chat identity and lifecycle fields projected on the second-chat status (same semantics as chat detail). */
+data class SecondChatChatMetadata(
+    val id: String,
+    val matchId: String,
+    val connectionId: String?,
+    val chatType: ChatType,
+    val status: ChatStatus,
+    val timeoutAt: String,
+    val expiresAt: String,
+    val endedAt: String?,
+    val readOnlyUntil: String?,
 )
 
 data class SecondChatResolutionRequest(

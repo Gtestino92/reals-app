@@ -1,6 +1,8 @@
 package com.reals.app.data.mapper
 
 import com.reals.app.data.dto.ChatResponseDto
+import com.reals.app.data.dto.SecondChatAttendanceResponseDto
+import com.reals.app.domain.model.ChatType
 import com.reals.app.domain.model.ChatDecisionState
 import com.reals.app.domain.model.ChatExitReason
 import com.reals.app.domain.model.ChatExitRequestStatus
@@ -14,12 +16,34 @@ import com.reals.app.domain.model.ChatStatus
 import com.reals.app.domain.model.FirstChatGuidanceProgressionAction
 import com.reals.app.testutil.TestDtos
 import com.reals.app.testutil.testJson
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatMappersTest {
+    @Test
+    fun `second chat status maps optional chat metadata and its expiresAt alias`() {
+        val base = testJson.encodeToJsonElement(SecondChatAttendanceResponseDto.serializer(), TestDtos.secondChatStatus())
+            .jsonObject
+            .filterKeys { it != "chatMetadata" }
+        // Backend JSON shape; expiresAt omitted to exercise the alias of timeoutAt.
+        val chatMetadata = testJson.parseToJsonElement(
+            """{"id":"chat-1","matchId":"match-1","connectionId":"connection-1","chatType":"SECOND_CHAT","status":"ACTIVE","timeoutAt":"2026-06-18T23:00:00Z"}"""
+        )
+        val withMetadata = JsonObject(base + ("chatMetadata" to chatMetadata)).toString()
+
+        val metadata = testJson.decodeFromString<SecondChatAttendanceResponseDto>(withMetadata).toDomain().chatMetadata
+
+        assertEquals("chat-1", metadata?.id)
+        assertEquals(ChatType.SecondChat, metadata?.chatType)
+        assertEquals(ChatStatus.Active, metadata?.status)
+        assertEquals("2026-06-18T23:00:00Z", metadata?.expiresAt)
+        assertNull(testJson.decodeFromString<SecondChatAttendanceResponseDto>(JsonObject(base).toString()).toDomain().chatMetadata)
+    }
+
     @Test
     fun `ChatResponseDto maps chat core fields`() {
         val chat = TestDtos.chat(
