@@ -1416,6 +1416,50 @@ class RealsRootViewModelPasswordResetTest {
     }
 
     @Test
+    fun `reactivation failure keeps recovery with its error and releases the actions`() = runTest(dispatcher) {
+        val api = FakeRealsApi().apply { reactivateMeResponse = backendErrorResponse(503, "UNAVAILABLE") }
+        val authRepository = FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically)
+        val viewModel = viewModel(authRepository, api)
+        viewModel.setState(
+            RealsRootUiState.AccountDeletionPending(user = TestDtos.user(status = "DELETED").toDomain()),
+        )
+
+        viewModel.reactivateAccount()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.AccountDeletionPending
+        assertEquals(listOf("reactivateMe"), api.calls)
+        assertFalse(state.reactivating)
+        assertNotNull(state.error)
+        assertEquals(0, authRepository.signOutCalls)
+    }
+
+    @Test
+    fun `reactivation result after authentication replacement changes nothing`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            reactivateMeResponse = backendErrorResponse(503, "UNAVAILABLE")
+            beforeReactivateMeResponse = { gate.await() }
+        }
+        val authRepository = FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically)
+        val viewModel = viewModel(authRepository, api)
+        viewModel.setState(
+            RealsRootUiState.AccountDeletionPending(user = TestDtos.user(status = "DELETED").toDomain()),
+        )
+
+        viewModel.reactivateAccount()
+        runCurrent()
+        authRepository.authenticationIdentity = "replacement-auth-session"
+        val replacement = RealsRootUiState.Login(error = "signed out")
+        viewModel.setState(replacement)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("reactivateMe"), api.calls)
+        assertEquals(replacement, viewModel.uiState.value)
+    }
+
+    @Test
     fun `finalized deletion response refuses further recovery writes`() = runTest(dispatcher) {
         val api = FakeRealsApi()
         val authRepository = FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically)

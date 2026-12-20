@@ -88,6 +88,19 @@ class NotificationSettingsScreenTest {
     }
 
     @Test
+    fun retryingLoadKeepsTheErrorWithItsRetryDisabled() {
+        setScreen(
+            preferences = null,
+            loading = true,
+            loadError = ApiError.Unexpected("failed"),
+        )
+
+        composeRule.onNodeWithText("Actualizando...").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onAllNodesWithTag(NotificationPreferencesLoadingTag).assertCountEquals(0)
+        composeRule.onAllNodesWithTag(NotificationPreferenceSwitchTag).assertCountEquals(0)
+    }
+
+    @Test
     fun screenDoesNotExposeAndroidChannelTerminology() {
         setScreen(
             preferences = NotificationPreferences(
@@ -105,11 +118,12 @@ class NotificationSettingsScreenTest {
         preferences: NotificationPreferences?,
         saving: Boolean = false,
         loadError: ApiError? = null,
+        loading: Boolean = false,
     ) {
         composeRule.setContent {
             MaterialTheme {
                 NotificationSettingsScreen(
-                    loading = false,
+                    loading = loading,
                     preferences = preferences,
                     saving = saving,
                     loadError = loadError,
