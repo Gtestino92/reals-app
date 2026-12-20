@@ -1,0 +1,240 @@
+package com.reals.app.ui.root
+
+import com.reals.app.data.dto.ChatAudioUrlResponseDto
+import com.reals.app.data.repository.ChatRepository
+import com.reals.app.domain.model.ChatMessage
+import com.reals.app.domain.model.CounterpartAudioAccess
+import com.reals.app.domain.usecase.GetChatAudioUrlUseCase
+import com.reals.app.domain.usecase.GetChatMessagesUseCase
+import com.reals.app.testutil.FakeAuthTokenProvider
+import com.reals.app.testutil.FakeRealsApi
+import com.reals.app.testutil.TestDtos
+import com.reals.app.testutil.backendErrorResponse
+import com.reals.app.testutil.testApiExecutor
+import com.reals.app.testutil.testJson
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.encodeToJsonElement
+import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import retrofit2.Response
+
+/**
+ * Targeted audio URL renewal (`GET /api/chats/{chatId}/messages/{messageId}/audio-url`) on [ChatHistoryOwner],
+ * with an explicit clock. Request counts are measured on [FakeRealsApi.calls].
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatHistoryOwnerAudioRenewalTest {
+    private val api = FakeRealsApi()
+    private val repository = ChatRepository(api, testJson, FakeAuthTokenProvider(), testApiExecutor(), Dispatchers.Unconfined)
+    private val getAudioUrl = GetChatAudioUrlUseCase(repository)
+    private val owner = ChatHistoryOwner()
+    private var conflicts = 0
+
+    private suspend fun loadHistory(vararg rows: com.reals.app.data.dto.ChatMessageResponseDto): List<ChatMessage> {
+        api.chatMessagesResponse = Response.success(testJson.encodeToJsonElement(rows.toList()))
+        val result = owner.read(GetChatMessagesUseCase(repository), {}, {}, USER, CHAT, null)
+        return (result as com.reals.app.core.network.ApiResult.Success).value
+    }
+
+    private suspend fun renew(row: ChatMessage, nowMillis: Long = 0L): String? =
+        owner.renewAudioUrl(getAudioUrl, {}, { conflicts++ }, USER, CHAT, row, nowMillis)
+
+    private fun renewals() = api.calls.count { it == "getChatAudioUrl" }
+
+    @Test
+    fun `renews one counterpart row without a history read`() = runTest {
+        val partner = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single()
+        val historyReads = api.calls.count { it == "getChatMessages" }
+
+        assertEquals("https://renewed.test/partner", renew(partner))
+
+        assertEquals(1, renewals())
+        assertEquals("$CHAT/partner", api.lastPathId)
+        assertEquals(historyReads, api.calls.count { it == "getChatMessages" })
+        assertEquals(CounterpartAudioAccess.ALLOWED, owner.access)
+    }
+
+    @Test
+    fun `invalid identities and rows send no request or are refused`() = runTest {
+        val rows = loadHistory(
+            TestDtos.audioChatMessage("partner", senderId = "other"),
+            TestDtos.audioChatMessage("mine"),
+            TestDtos.chatMessage("text"),
+        )
+        val partner = rows.single { it.id == "partner" }
+        val text = rows.single { it.id == "text" }
+
+        assertNull(renew(text))
+        assertNull(renew(partner.copy(chatSessionId = "chat-2")))
+        assertNull(renew(partner.copy(id = " ")))
+        assertNull(owner.renewAudioUrl(getAudioUrl, {}, {}, USER, "chat-2", partner.copy(chatSessionId = "chat-2"), 0L))
+        assertNull(renew(owner.protect(partner.copy(historyGeneration = null), USER)))
+        assertEquals(0, renewals())
+
+        api.chatAudioUrlResponder = { chatId, _ -> Response.success(ChatAudioUrlResponseDto(chatId, "another", "https://x.test/a")) }
+        assertNull(renew(rows.single { it.id == "mine" }))
+        api.chatAudioUrlResponder = { _, messageId -> Response.success(ChatAudioUrlResponseDto("chat-2", messageId, "https://x.test/a")) }
+        assertNull(renew(partner))
+        api.chatAudioUrlResponder = { chatId, messageId -> Response.success(ChatAudioUrlResponseDto(chatId, messageId, "javascript:alert(1)")) }
+        assertNull(renew(partner, nowMillis = 5_000L))
+        assertEquals(3, renewals())
+    }
+
+    @Test
+    fun `concurrent requests for one audio share a single call`() = runTest {
+        val partner = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single()
+        val gate = CompletableDeferred<Unit>()
+        api.beforeGetChatAudioUrlResponse = { gate.await() }
+
+        val first = async { renew(partner) }
+        val second = async { renew(partner) }
+        runCurrent()
+        gate.complete(Unit)
+
+        assertEquals("https://renewed.test/partner", first.await())
+        assertEquals("https://renewed.test/partner", second.await())
+        assertEquals(1, renewals())
+    }
+
+    @Test
+    fun `per message cooldown and rolling window bound the starts`() = runTest {
+        val rows = loadHistory(*(1..8).map { TestDtos.audioChatMessage("a$it", senderId = "other") }.toTypedArray())
+
+        assertTrue(renew(rows[0], nowMillis = 0L) != null)
+        assertNull(renew(rows[0], nowMillis = 4_999L))
+        assertTrue(renew(rows[0], nowMillis = 5_000L) != null)
+        (1..4).forEach { assertTrue(renew(rows[it], nowMillis = 10_000L) != null) }
+        // Six starts inside 60 s: the seventh is refused without a request.
+        assertNull(renew(rows[5], nowMillis = 59_999L))
+        assertEquals(6, renewals())
+        assertTrue(renew(rows[5], nowMillis = 60_000L) != null)
+        assertEquals(7, renewals())
+    }
+
+    @Test
+    fun `HTTP 429 blocks every renewal until Retry-After then defaults to sixty seconds`() = runTest {
+        val rows = loadHistory(
+            TestDtos.audioChatMessage("a", senderId = "other"),
+            TestDtos.audioChatMessage("b", senderId = "other"),
+            TestDtos.audioChatMessage("c", senderId = "other"),
+        )
+        api.chatAudioUrlResponder = { _, _ -> rateLimited(retryAfter = "30") }
+
+        assertNull(renew(rows[0], nowMillis = 0L))
+        api.chatAudioUrlResponder = { chatId, messageId ->
+            Response.success(ChatAudioUrlResponseDto(chatId, messageId, "https://renewed.test/$messageId"))
+        }
+        assertNull(renew(rows[1], nowMillis = 29_999L))
+        assertEquals(1, renewals())
+        assertTrue(renew(rows[1], nowMillis = 30_000L) != null)
+
+        api.chatAudioUrlResponder = { _, _ -> rateLimited(retryAfter = null) }
+        assertNull(renew(rows[2], nowMillis = 40_000L))
+        assertNull(renew(rows[0], nowMillis = 99_999L))
+        assertEquals(3, renewals())
+    }
+
+    @Test
+    fun `an older ALLOWED response cannot undo a newer restriction`() = runTest {
+        val partner = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single()
+        val gate = CompletableDeferred<Unit>()
+        api.beforeGetChatAudioUrlResponse = { gate.await() }
+
+        val pending = async { renew(partner) }
+        runCurrent()
+        owner.restrict()
+        gate.complete(Unit)
+
+        assertNull(pending.await())
+        assertEquals(CounterpartAudioAccess.RESTRICTED, owner.access)
+        // Once restricted, counterpart audio is not even requested.
+        assertNull(renew(partner, nowMillis = 10_000L))
+        assertEquals(1, renewals())
+    }
+
+    @Test
+    fun `withholding during the request discards a counterpart URL`() = runTest {
+        val partner = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single()
+        val gate = CompletableDeferred<Unit>()
+        api.beforeGetChatAudioUrlResponse = { gate.await() }
+
+        val pending = async { renew(partner) }
+        runCurrent()
+        owner.withholdUntilFreshHistory()
+        gate.complete(Unit)
+
+        assertNull(pending.await())
+    }
+
+    @Test
+    fun `restricted or missing header withdraws counterpart audio but keeps own audio renewable`() = runTest {
+        val rows = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other"), TestDtos.audioChatMessage("mine"))
+        api.chatAudioUrlHeaders = Headers.Builder().build()
+
+        assertNull(renew(rows.single { it.id == "partner" }))
+        assertEquals(CounterpartAudioAccess.UNKNOWN, owner.access)
+
+        api.chatAudioUrlHeaders = Headers.Builder().add("X-Reals-Counterpart-Audio-Access", "RESTRICTED").build()
+        assertEquals("https://renewed.test/mine", renew(rows.single { it.id == "mine" }))
+        assertEquals(CounterpartAudioAccess.RESTRICTED, owner.access)
+    }
+
+    @Test
+    fun `blocked pair conflict restricts and schedules lifecycle reconciliation`() = runTest {
+        val partner = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single()
+        api.chatAudioUrlResponder = { _, _ -> backendErrorResponse(409, "USER_PAIR_BLOCKED") }
+
+        assertNull(renew(partner))
+
+        assertEquals(CounterpartAudioAccess.RESTRICTED, owner.access)
+        assertEquals(1, conflicts)
+    }
+
+    @Test
+    fun `a cancelled renewal applies no access decision and releases waiters`() = runTest {
+        val partner = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single()
+        val gate = CompletableDeferred<Unit>()
+        api.chatAudioUrlHeaders = Headers.Builder().add("X-Reals-Counterpart-Audio-Access", "RESTRICTED").build()
+        api.beforeGetChatAudioUrlResponse = { gate.await() }
+
+        val pending = async { renew(partner) }
+        val waiter = async { renew(partner) }
+        runCurrent()
+        pending.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertNull(waiter.await())
+        assertEquals(CounterpartAudioAccess.ALLOWED, owner.access)
+    }
+
+    private fun rateLimited(retryAfter: String?): Response<ChatAudioUrlResponseDto> {
+        val body = """{"code":"RATE_LIMIT_EXCEEDED","error":"RATE_LIMIT_EXCEEDED","message":"slow down"}"""
+            .toResponseBody("application/json".toMediaType())
+        val raw = okhttp3.Response.Builder()
+            .code(429)
+            .message("Too Many Requests")
+            .protocol(Protocol.HTTP_1_1)
+            .request(Request.Builder().url("http://localhost/").build())
+            .apply { if (retryAfter != null) header("Retry-After", retryAfter) }
+            .build()
+        return Response.error(body, raw)
+    }
+
+    private companion object {
+        const val USER = "user-1"
+        const val CHAT = "chat-1"
+    }
+}

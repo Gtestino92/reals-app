@@ -443,19 +443,22 @@ class RealsRootViewModelReactionTest : ChatHistoryViewModelFixture() {
     }
 
     @Test
-    fun `first chat audio full refresh completing after put success cannot erase heart`() = runTest(dispatcher) {
+    fun `first chat audio url renewal completing after put success cannot erase heart`() = runTest(dispatcher) {
         val refreshStarted = CompletableDeferred<Unit>()
         val releaseRefresh = CompletableDeferred<Unit>()
         val api = FakeRealsApi().apply {
-            beforeGetChatMessagesResponse = {
-                refreshStarted.complete(Unit)
-                releaseRefresh.await()
-            }
-            chatMessagesResponse = chatMessagesPayload(listOf(TestDtos.chatMessage("incoming", senderId = "other")))
-            chatMessageReactionResponse = Response.success(TestDtos.chatMessage("incoming", reactionType = "HEART", senderId = "other"))
+            chatMessagesResponse = chatMessagesPayload(listOf(TestDtos.audioChatMessage("incoming", senderId = "other")))
+            chatMessageReactionResponse = Response.success(
+                TestDtos.audioChatMessage("incoming", reactionType = "HEART", senderId = "other")
+            )
         }
         val viewModel = viewModel(api)
-        viewModel.setState(firstChatState(messages = listOf(message("incoming", senderId = "other"))))
+        viewModel.setState(firstChatState(messages = emptyList()))
+        viewModel.loadHistory(api)
+        api.beforeGetChatAudioUrlResponse = {
+            refreshStarted.complete(Unit)
+            releaseRefresh.await()
+        }
 
         val audioRefresh = launch { viewModel.refreshFirstChatAudioUrl("incoming") }
         refreshStarted.await()
@@ -467,6 +470,7 @@ class RealsRootViewModelReactionTest : ChatHistoryViewModelFixture() {
 
         val state = viewModel.uiState.value as RealsRootUiState.FirstChat
         assertEquals(ChatMessageReactionType.Heart, state.messages.single { it.id == "incoming" }.reactionType)
+        assertEquals("https://renewed.test/incoming", state.messages.single { it.id == "incoming" }.audio?.url)
     }
 
     @Test

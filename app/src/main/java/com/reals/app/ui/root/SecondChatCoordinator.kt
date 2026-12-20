@@ -101,11 +101,17 @@ internal class SecondChatCoordinator(
         }
     }
 
-    suspend fun loadFullMessagesForAudioPlayback(
+    /** Targeted playback recovery for one displayed audio row; see [ChatHistoryOwner.renewAudioUrl]. */
+    suspend fun renewAudioUrl(
         current: RealsRootUiState.SecondChat,
-    ): ApiResult<List<ChatMessage>> {
-        val chat = current.chat ?: return ApiResult.Success(emptyList())
-        return readHistory(current, chat.id, afterMessageId = null)
+        row: ChatMessage,
+        monotonicNowMillis: Long = System.nanoTime() / 1_000_000L,
+    ): String? {
+        val chat = current.chat ?: return null
+        return current.historyOwner.renewAudioUrl(
+            dependencies.getChatAudioUrl, onHistoryChanged, onMediaConflict,
+            current.session.user.id, chat.id, row, monotonicNowMillis,
+        )
     }
 
     suspend fun putMessageReaction(

@@ -889,23 +889,18 @@ class RealsRootViewModel(
         return message?.takeIf { !it.withdrawn && it.audio?.isUsable == true }
     }
 
+    /** Playback recovery: renews one row's URL (targeted endpoint), never re-reads history or starts playback. */
     suspend fun refreshSecondChatAudioUrl(messageId: String): String? {
         val current = _uiState.value as? RealsRootUiState.SecondChat ?: return null
+        if (!current.canPlayHistory()) return null
+        val row = current.messages.firstOrNull { it.id == messageId } ?: return null
         val instanceKey = current.expiryKey()
-        val messagesResult = secondChatCoordinator.loadFullMessagesForAudioPlayback(current)
+        val url = secondChatCoordinator.renewAudioUrl(current, row) ?: return null
         val latest = _uiState.value as? RealsRootUiState.SecondChat ?: return null
-        if (!latest.matches(instanceKey)) return null
-        val incoming = when (messagesResult) {
-            is ApiResult.Success -> messagesResult.value
-            is ApiResult.Failure -> return null
-        }
-        if (!latest.canPlayHistory()) return null
-        val merged = latest.messages.appendUnique(incoming)
-        installChatResult(latest.copy(messages = merged))
-        val renewed = incoming.firstOrNull { it.id == messageId } ?: return null
-        return remoteAudio(latest.historyOwner, messageId)
-            ?.takeIf { it.senderId == renewed.senderId && it.audio == renewed.audio }
-            ?.audio?.url
+        if (!latest.matches(instanceKey) || !latest.canPlayHistory()) return null
+        val messages = latest.messages.withRenewedAudioUrl(row, url) ?: return null
+        installChatResult(latest.copy(messages = messages))
+        return remoteAudio(latest.historyOwner, messageId)?.audio?.url?.takeIf { it == url }
     }
 
     fun retrySecondChatMessage(localId: String) {
@@ -1754,24 +1749,20 @@ class RealsRootViewModel(
         )
     }
 
+    /** Playback recovery: renews one row's URL (targeted endpoint), never re-reads history or starts playback. */
     suspend fun refreshFirstChatAudioUrl(messageId: String): String? {
         val current = _uiState.value as? RealsRootUiState.FirstChat ?: return null
+        if (!current.canPlayHistory()) return null
+        val row = current.messages.firstOrNull { it.id == messageId } ?: return null
         val matchId = current.matchId
         val chatId = current.chatId
-        val messagesResult = firstChatCoordinator.loadFullMessagesForAudioPlayback(current)
+        val url = firstChatCoordinator.renewAudioUrl(current, row) ?: return null
         val newest = _uiState.value as? RealsRootUiState.FirstChat ?: return null
         if (newest.historyOwner !== current.historyOwner || newest.matchId != matchId || newest.chatId != chatId) return null
-        val incoming = when (messagesResult) {
-            is ApiResult.Success -> messagesResult.value
-            is ApiResult.Failure -> return null
-        }
         if (!newest.canPlayHistory()) return null
-        val merged = newest.messages.appendUnique(incoming)
-        installChatResult(newest.copy(messages = merged))
-        val renewed = incoming.firstOrNull { it.id == messageId } ?: return null
-        return remoteAudio(newest.historyOwner, messageId)
-            ?.takeIf { it.senderId == renewed.senderId && it.audio == renewed.audio }
-            ?.audio?.url
+        val messages = newest.messages.withRenewedAudioUrl(row, url) ?: return null
+        installChatResult(newest.copy(messages = messages))
+        return remoteAudio(newest.historyOwner, messageId)?.audio?.url?.takeIf { it == url }
     }
 
     fun retryFirstChatMessage(localId: String) {
@@ -3131,6 +3122,19 @@ class RealsRootViewModelFactory(
         }
         throw IllegalArgumentException("Unknown ViewModel class ${modelClass.name}")
     }
+}
+
+/**
+ * Replaces only the URL of the renewed row, and only while that row is still the same audio of the same sender.
+ * Every other field (reaction, reply, generation) stays as displayed now. Null when the row is gone or changed.
+ */
+private fun List<ChatMessage>.withRenewedAudioUrl(requested: ChatMessage, url: String): List<ChatMessage>? {
+    val displayed = firstOrNull { it.id == requested.id } ?: return null
+    val audio = displayed.audio ?: return null
+    if (displayed.withdrawn || displayed.senderId != requested.senderId || displayed.messageType != requested.messageType) {
+        return null
+    }
+    return map { if (it.id == displayed.id) it.copy(audio = audio.copy(url = url)) else it }
 }
 
 private data class SecondChatExpiryKey(

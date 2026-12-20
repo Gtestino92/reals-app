@@ -3,6 +3,7 @@ package com.reals.app.domain.usecase
 import com.reals.app.core.network.ApiResult
 import com.reals.app.data.repository.ChatRepository
 import com.reals.app.domain.model.Chat
+import com.reals.app.domain.model.ChatAudioUrl
 import com.reals.app.domain.model.ChatExitOutcome
 import com.reals.app.domain.model.ChatExitReason
 import com.reals.app.domain.model.ChatExitRequest
@@ -90,6 +91,16 @@ class GetChatMessagesUseCase(
         afterMessageId: String? = null,
         onAccess: (CounterpartAudioAccess) -> Unit,
     ): ApiResult<List<ChatMessage>> = chatRepository.getMessages(chatId, afterMessageId, onAccess)
+}
+
+class GetChatAudioUrlUseCase(
+    private val chatRepository: ChatRepository,
+) {
+    suspend operator fun invoke(
+        chatId: String,
+        messageId: String,
+        onAccess: (CounterpartAudioAccess) -> Unit,
+    ): ApiResult<ChatAudioUrl> = chatRepository.getAudioUrl(chatId, messageId, onAccess)
 }
 
 class SendChatMessageUseCase(

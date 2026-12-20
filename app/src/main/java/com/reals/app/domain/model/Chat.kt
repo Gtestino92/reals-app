@@ -82,6 +82,13 @@ data class ChatPartner(
 
 enum class CounterpartAudioAccess { UNKNOWN, ALLOWED, RESTRICTED }
 
+/** A renewed read URL for one audio message; never persisted or logged. */
+data class ChatAudioUrl(
+    val chatId: String,
+    val messageId: String,
+    val url: String,
+)
+
 data class ChatMessage(
     val id: String,
     val chatSessionId: String,

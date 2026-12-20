@@ -218,6 +218,13 @@ data class SecondChatStatusChatMetadataResponseDto(
 )
 
 @Serializable
+data class ChatAudioUrlResponseDto(
+    val chatId: String,
+    val messageId: String,
+    val url: String,
+)
+
+@Serializable
 data class SecondChatCompletionDecisionRequestDto(
     val decision: String,
 )

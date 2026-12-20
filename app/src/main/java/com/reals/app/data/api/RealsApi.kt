@@ -11,6 +11,7 @@ import com.reals.app.data.dto.ChatDecisionRequestDto
 import com.reals.app.data.dto.ChatExitOutcomeResponseDto
 import com.reals.app.data.dto.ChatExitRequestCreateRequestDto
 import com.reals.app.data.dto.ChatExitRequestResponseDto
+import com.reals.app.data.dto.ChatAudioUrlResponseDto
 import com.reals.app.data.dto.ChatMessageResponseDto
 import com.reals.app.data.dto.ChatResponseDto
 import com.reals.app.data.dto.ChatSafetyCancellationRequestDto
@@ -408,6 +409,13 @@ interface RealsApi {
         @Query("afterMessageId") afterMessageIdAlias: String? = null,
         @Query("limit") limit: Int? = null,
     ): Response<ResponseBody>
+
+    @GET("api/chats/{chatId}/messages/{messageId}/audio-url")
+    suspend fun getChatAudioUrl(
+        @Header("Authorization") authorization: String,
+        @Path("chatId") chatId: String,
+        @Path("messageId") messageId: String,
+    ): Response<ChatAudioUrlResponseDto>
 
     @POST("api/chats/{chatId}/guidance/next-request")
     suspend fun requestNextFirstChatGuidanceQuestion(

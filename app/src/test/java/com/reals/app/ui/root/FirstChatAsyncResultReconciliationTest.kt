@@ -338,10 +338,11 @@ class FirstChatAsyncResultReconciliationTest {
         runCurrent()
         sendStarted.await()
 
-        api.chatMessagesResponse = Response.success(
-            TestDtos.chatMessagesArrayPayload(listOf(TestDtos.audioChatMessage(id = "audio-1", url = "https://fresh.test/audio")))
-        )
+        api.chatAudioUrlResponder = { chatId, messageId ->
+            Response.success(com.reals.app.data.dto.ChatAudioUrlResponseDto(chatId, messageId, "https://fresh.test/audio"))
+        }
         assertEquals("https://fresh.test/audio", viewModel.refreshFirstChatAudioUrl("audio-1"))
+        assertFalse("getChatMessages" in api.calls)
         val refreshedState = viewModel.uiState.value as RealsRootUiState.FirstChat
         assertTrue(refreshedState.sending)
         assertEquals("https://fresh.test/audio", refreshedState.messages.single { it.id == "audio-1" }.audio?.url)
