@@ -1,8 +1,10 @@
 # Proposal: retain the confirmed Home across engagement screens
 
-> **Status: proposal, not implemented.** Needs owner approval before implementation. Written on
-> `refactor/android-ux-maintenance` (stacked on `refactor/android-runtime-parity` at `4b3f107`). Web reference: pinned
-> Web `5ffc110`. Evidence labels: CONFIRMED (read in code), INFERRED (follows from code, not executed), UNVERIFIED.
+> **Status: Option A implemented in ANDROID-HOME-RETENTION-01** (`refactor/android-home-retention`, based on
+> `development` at `bf27b61`); see [As built](#as-built-android-home-retention-01). The analysis below was written on
+> `refactor/android-ux-maintenance` (stacked on `refactor/android-runtime-parity` at `4b3f107`) and is kept as the
+> decision record. Web reference: pinned Web `5ffc110`. Evidence labels: CONFIRMED (read in code), INFERRED (follows
+> from code, not executed), UNVERIFIED.
 
 ## Problem
 
@@ -103,6 +105,39 @@ stays inside `HomeCoordinator` ownership rules that already exist.
   does nothing.
 - External-notification and `SECOND_CHAT_STARTED` returns use the retained Home.
 - A DRAFT transition while away still reroutes after the confirmed read.
+
+## As built (ANDROID-HOME-RETENTION-01)
+
+Option A, with these decisions and refinements (CONFIRMED in code and covered by `HomeRetentionTest` and
+`RealsRootViewModelHomeRetentionTest`):
+
+- **Routing decision (owner).** The retained Home never routes. A confirmed return read keeps today's Android routing
+  through the shared engagement gate, including opening a pending first chat.
+- **Capture.** The public `openFirstChat`, `openSecondChat`, `openVisualApproval`, `openScheduling` and
+  `openConnectionPartnerProfile` capture the current Ready. A confirmed read that enters an engagement captures its
+  confirmed Ready first. `returnHome` captures a same-owner Ready it replaces (for example, `SECOND_CHAT_STARTED` opened
+  on Home). Every confirmed install refreshes the capture, so a return from a screen not entered from Home (activation,
+  pending engagement) never shows an older Home.
+- **Validity.** Same `ProfileOwnerKey` (authentication session, user, profile), `isSessionCurrent`, and the live
+  authentication session id (`SessionCoordinator.liveAuthenticationSessionId`) equal to the session's. A null or
+  different live id never reuses it.
+- **Content.** Home, version and boundary (one value), whether a full read was still required, the local Search blocker
+  and an affinity summary that is complete for the owner's profile. An affinity summary is not retained while a
+  questionnaire write is in flight; an incomplete one keeps the previous complete summary of the same owner.
+- **Queue requirement.** Recorded for the owner when the captured Ready requires queue reconciliation or a queue write
+  (admission, leave, automatic re-entry) is still in flight, also without a displayable Home. Cleared only when a queue
+  recovery confirms Home and queue for that owner, or on owner invalidation. Every `loadHomeForReady` for that owner
+  (returns, engagement `ReloadHome`, pending `SECOND_CHAT_STARTED`, post-legal entry) runs queue recovery instead of a
+  plain read; nothing is replayed.
+- **Callers.** `FirstChatActionResult.ReloadHome`, `VisualApprovalFlowResult.ReloadHome` and the pending
+  `SECOND_CHAT_STARTED` open use `returnHome`, keeping their message, surface and `autoNavigateEngagements`. The first
+  chat reload drops the retained local Search blocker, as before.
+- **Invalidation.** Sign-out, terminal authentication failure and account restriction clear it at once; a published
+  `Login`, `AccountSuspended`, `PermanentBanAppeal`, `AccountDeletionPending`, `AccountDeletionScheduled` or
+  `MissingFirebase` state clears it as well. Process death loses it.
+- **Overlaps.** No new deduplication was added: a read started after an event (notification, manual retry) is
+  necessary, and the older result is rejected by the Home operation generation. Silent polls stay suppressed while the
+  return read is in flight.
 
 ## Migration risks
 
