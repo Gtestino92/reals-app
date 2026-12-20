@@ -60,20 +60,22 @@ fun NotificationSettingsScreen(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
             NotificationSettingsHeader()
-            when {
-                preferences == null && loading -> NotificationSettingsLoading()
-                preferences == null && loadError != null -> NotificationSettingsLoadError(
-                    error = loadError,
+            when (notificationSettingsContent(preferences, loading, loadError)) {
+                NotificationSettingsContent.Loading -> NotificationSettingsLoading()
+                NotificationSettingsContent.LoadError -> NotificationSettingsLoadError(
+                    error = loadError!!,
                     loading = loading,
                     onRetry = onRetry,
                 )
 
-                preferences != null -> NotificationSettingsPreferences(
-                    preferences = preferences,
+                NotificationSettingsContent.Preferences -> NotificationSettingsPreferences(
+                    preferences = preferences!!,
                     saving = saving,
                     saveError = saveError,
                     onPreferenceChange = onPreferenceChange,
                 )
+
+                NotificationSettingsContent.None -> Unit
             }
             OutlinedButton(
                 onClick = onBack,
@@ -120,6 +122,23 @@ private fun NotificationSettingsLoading() {
     }
 }
 
+internal enum class NotificationSettingsContent { Loading, LoadError, Preferences, None }
+
+/**
+ * A failed load keeps its error in place while its retry runs (the retry action shows the
+ * progress), instead of swapping to the loading skeleton and back.
+ */
+internal fun notificationSettingsContent(
+    preferences: NotificationPreferences?,
+    loading: Boolean,
+    loadError: ApiError?,
+): NotificationSettingsContent = when {
+    preferences != null -> NotificationSettingsContent.Preferences
+    loadError != null -> NotificationSettingsContent.LoadError
+    loading -> NotificationSettingsContent.Loading
+    else -> NotificationSettingsContent.None
+}
+
 @Composable
 private fun NotificationSettingsLoadError(
     error: ApiError,
@@ -129,7 +148,7 @@ private fun NotificationSettingsLoadError(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ApiErrorFeedbackCard(error, ErrorContext.Account)
         RealsPrimaryButton(
-            text = "Reintentar",
+            text = if (loading) "Actualizando..." else "Reintentar",
             onClick = onRetry,
             enabled = !loading,
             modifier = Modifier.fillMaxWidth(),

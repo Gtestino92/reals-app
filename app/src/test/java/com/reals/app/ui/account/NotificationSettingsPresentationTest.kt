@@ -8,6 +8,18 @@ import org.junit.Test
 
 class NotificationSettingsPresentationTest {
     @Test
+    fun `a failed load stays on its error while the retry runs`() {
+        val error = com.reals.app.core.network.ApiError.Network("offline")
+        val loaded = NotificationPreferences(activityEnabled = true, remindersEnabled = true, availabilityEnabled = true)
+
+        assertEquals(NotificationSettingsContent.LoadError, notificationSettingsContent(null, loading = true, loadError = error))
+        assertEquals(NotificationSettingsContent.LoadError, notificationSettingsContent(null, loading = false, loadError = error))
+        assertEquals(NotificationSettingsContent.Loading, notificationSettingsContent(null, loading = true, loadError = null))
+        assertEquals(NotificationSettingsContent.Preferences, notificationSettingsContent(loaded, loading = false, loadError = null))
+        assertEquals(NotificationSettingsContent.None, notificationSettingsContent(null, loading = false, loadError = null))
+    }
+
+    @Test
     fun `notification settings copy matches product text`() {
         val rows = notificationPreferenceRows(
             NotificationPreferences(

@@ -109,6 +109,34 @@ class NotificationPreferencesCoordinatorTest {
     }
 
     @Test
+    fun `retry keeps the load error in place until it resolves`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            notificationPreferencesResponse = backendErrorResponse(500, "SERVER_ERROR", "server error")
+        }
+        val harness = harness(api)
+
+        harness.coordinator.open()
+        advanceUntilIdle()
+        val failed = harness.ready().notificationPreferences.loadError
+        api.notificationPreferencesResponse = retrofit2.Response.success(preferencesDto(true, false, true))
+        api.beforeGetNotificationPreferencesResponse = { gate.await() }
+        harness.coordinator.retryLoad()
+        runCurrent()
+
+        val retrying = harness.ready().notificationPreferences
+        assertEquals(true, retrying.loading)
+        assertEquals(failed, retrying.loadError)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val loaded = harness.ready().notificationPreferences
+        assertNull(loaded.loadError)
+        assertEquals(false, loaded.loading)
+        assertEquals(NotificationPreferences(true, false, true), loaded.preferences)
+    }
+
+    @Test
     fun `toggle activity saves complete state and trusts backend response`() = runTest(dispatcher) {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

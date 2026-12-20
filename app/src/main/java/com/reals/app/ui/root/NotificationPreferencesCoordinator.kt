@@ -43,9 +43,10 @@ internal class NotificationPreferencesCoordinator(
         if (!state.open || state.loading || state.saving) return
         val requestId = nextRequestId()
         uiState.value = current.copy(
+            // The load error stays (with its retry disabled) until the retry resolves,
+            // so the screen does not swap to the loading skeleton and back.
             notificationPreferences = state.copy(
                 loading = true,
-                loadError = null,
                 saveError = null,
                 preferences = null,
                 confirmedPreferences = null,
