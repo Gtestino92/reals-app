@@ -54,6 +54,8 @@ internal class HomeCoordinator(
     private val pendingVisualReviewPhotoPrefetcher: PendingVisualReviewPhotoPrefetcher =
         NoOpPendingVisualReviewPhotoPrefetcher,
     private val getVisualProfile: (suspend (String) -> ApiResult<VisualProfile>)? = null,
+    /** Live authentication check for a session handed to Home (sign-out or a new login fails it). */
+    private val isSessionCurrent: (ProvisionedSession) -> Boolean = { true },
 ) {
     private val homeUiMapper = HomeUiMapper()
     private val homeRouter = HomeRouter()
@@ -76,26 +78,67 @@ internal class HomeCoordinator(
 
     /**
      * Ownership of one foreground Home operation. It may publish only while it is the newest
-     * operation, and only to the same authenticated owner (session generation, user and
-     * profile). When the root state is not a Ready Home, it may publish only if nothing has
-     * replaced the state it last published or observed (navigation, sign-out, legal gate).
+     * operation, its session's authentication is still live, and only to the same
+     * authenticated owner (session generation, user and profile). When the root state is not
+     * a Ready Home, it may publish only if nothing has replaced the state it last published
+     * or observed (navigation, sign-out, legal gate).
+     *
+     * A Ready result is merged onto the latest Ready state ([publish]): the operation owns the
+     * Home data it read, while navigation and every other part changed by someone else after
+     * the operation started are kept. Once the user navigates between Ready destinations, the
+     * operation never navigates again (no route, no automatic engagement entry).
      */
     private inner class HomeOperation(
         val generation: Long,
         val session: ProvisionedSession,
         var expectedState: RealsRootUiState,
     ) {
+        /** The Ready state the operation started from (or first published); concurrent changes are measured against it. */
+        private var origin: RealsRootUiState.Ready? = expectedState as? RealsRootUiState.Ready
+        private var expectedNavigation: HomeNavigation? = origin?.homeNavigation()
+        private var navigatedAway = false
+
+        /** A cancellation is pending: the operation must not enter an engagement automatically. */
+        var autoEntrySuppressed = false
+
         fun isCurrent(): Boolean {
             if (generation != homeGeneration) return false
+            if (!isSessionCurrent(session)) return false
             return when (val current = uiState.value) {
                 is RealsRootUiState.Ready -> current.session.sameProfileOwner(session)
                 else -> current === expectedState
             }
         }
 
+        /** The user moved to another Ready destination after this operation started (sticky). */
+        fun hasNavigatedAway(): Boolean {
+            if (navigatedAway) return true
+            val latest = uiState.value as? RealsRootUiState.Ready ?: return false
+            val expected = expectedNavigation ?: return false
+            if (latest.homeNavigation() != expected) navigatedAway = true
+            return navigatedAway
+        }
+
+        fun canEnterEngagementAutomatically(): Boolean = !autoEntrySuppressed && !hasNavigatedAway()
+
+        /** Callers check [isCurrent] first, synchronously. */
         fun publish(state: RealsRootUiState) {
-            uiState.value = state
-            expectedState = state
+            val next = if (state is RealsRootUiState.Ready) resolve(state) else state
+            uiState.value = next
+            expectedState = next
+        }
+
+        private fun resolve(ours: RealsRootUiState.Ready): RealsRootUiState.Ready {
+            val theirs = uiState.value as? RealsRootUiState.Ready
+            val base = origin
+            if (theirs == null || base == null || !theirs.session.sameProfileOwner(ours.session)) {
+                if (origin == null) origin = ours
+                if (!navigatedAway) expectedNavigation = ours.homeNavigation()
+                return ours
+            }
+            val merged = ours.mergedOnto(base = base, theirs = theirs, keepTheirNavigation = hasNavigatedAway())
+            if (!navigatedAway) expectedNavigation = merged.homeNavigation()
+            return merged
         }
     }
 
@@ -176,21 +219,29 @@ internal class HomeCoordinator(
      * marker or a remembered boundary (equality included), or reconciliation is required.
      * The confirmed Home stays visible meanwhile. Results are bound to the polling owner
      * and to the foreground generation: any foreground load, queue mutation, navigation,
-     * owner change or other Home installation in flight discards them. Failures are silent
-     * and install nothing.
+     * owner change or other Home installation in flight discards them. A failed status read
+     * changes nothing. Once the status established that the retained Home must be refreshed,
+     * a failed or unsettled snapshot keeps the confirmed content but marks it as requiring
+     * reconciliation (Search and automatic entry blocked, no loading screen) and keeps the
+     * advertised boundary; a later confirmed read clears it.
      */
     fun pollHomeStateSilently() {
         val start = uiState.value as? RealsRootUiState.Ready ?: return
         if (silentHomePollJob?.isActive == true) return
         if (start.home.hasForegroundHomeWork()) return
+        if (!isSessionCurrent(start.session)) return
         val generation = homeGeneration
+        fun owned(): RealsRootUiState.Ready? {
+            val latest = uiState.value as? RealsRootUiState.Ready ?: return null
+            if (generation != homeGeneration || !isSessionCurrent(start.session)) return null
+            if (!latest.session.sameProfileOwner(start.session)) return null
+            if (latest.home.hasForegroundHomeWork()) return null
+            return latest
+        }
 
         silentHomePollJob = scope.launch {
             val status = (dependencies.getHomeStatus() as? ApiResult.Success)?.value ?: return@launch
-            val latest = uiState.value as? RealsRootUiState.Ready ?: return@launch
-            if (generation != homeGeneration) return@launch
-            if (!latest.session.sameProfileOwner(start.session)) return@launch
-            if (latest.home.hasForegroundHomeWork()) return@launch
+            val latest = owned() ?: return@launch
 
             val boundary = status.rememberAdvertisedBoundary(latest.home.homeRefreshBoundary)
             val requiresFullRefresh = latest.home.homeState == null ||
@@ -206,23 +257,31 @@ internal class HomeCoordinator(
                 return@launch
             }
 
-            val snapshot = (readSettledHomeSnapshot(start.session) { dependencies.getHomeSnapshot() }
-                as? ApiResult.Success)?.value ?: return@launch
-            val current = uiState.value as? RealsRootUiState.Ready ?: return@launch
-            if (generation != homeGeneration) return@launch
+            val snapshotResult = readSettledHomeSnapshot(
+                owner = start.session,
+                canContinue = { owned()?.canInstallSilentHomeFrom(latest) == true },
+            ) { dependencies.getHomeSnapshot() }
+            val current = owned() ?: return@launch
             if (!current.canInstallSilentHomeFrom(latest)) return@launch
-            // A confirmed read resolves a failed Home read, but never an uncertain queue write.
-            val reconcile = if (current.home.homeReconcile == HomeReconcileNeed.Queue) {
-                HomeReconcileNeed.Queue
-            } else {
-                HomeReconcileNeed.None
+            when (snapshotResult) {
+                is ApiResult.Success -> publishHomeSuccess(
+                    operation = null,
+                    ready = current,
+                    snapshot = snapshotResult.value,
+                    autoNavigateEngagements = current.home.screenModel?.matchmaking?.inQueue == true,
+                    // A confirmed read resolves a failed Home read, but never an uncertain queue write.
+                    reconcile = current.home.homeReconcile.afterConfirmedHomeRead(),
+                )
+
+                // The retained Home is known to be stale: keep it visible but unconfirmed.
+                is ApiResult.Failure -> uiState.value = current.copy(
+                    home = current.home.copy(
+                        homeRefreshBoundary = status.rememberAdvertisedBoundary(current.home.homeRefreshBoundary),
+                        homeReconcile = current.home.homeReconcile.afterFailedHomeRead(),
+                        homeError = snapshotResult.error,
+                    ),
+                )
             }
-            publishHomeSuccess(
-                ready = current,
-                snapshot = snapshot,
-                autoNavigateEngagements = current.home.screenModel?.matchmaking?.inQueue == true,
-                reconcile = reconcile,
-            )
         }
     }
 
@@ -288,7 +347,8 @@ internal class HomeCoordinator(
             if (attempt.cancelRequested) {
                 attempt.cancelHandled = true
                 if (result is ApiResult.Failure && result.error.isDefiniteRejection()) {
-                    loadHomeForReady(
+                    loadHomeFor(
+                        operation = operation,
                         ready = pending.copy(
                             home = pending.home.copy(matchmakingSearchPhase = MatchmakingSearchUiPhase.Idle),
                         ),
@@ -303,7 +363,8 @@ internal class HomeCoordinator(
             }
 
             when (result) {
-                is ApiResult.Success -> loadHomeForReady(
+                is ApiResult.Success -> loadHomeFor(
+                    operation = operation,
                     ready = pending.copy(
                         home = pending.home.copy(
                             homeLoading = true,
@@ -329,7 +390,8 @@ internal class HomeCoordinator(
                             ),
                         )
                         operation.publish(availabilityBlocked)
-                        loadHomeForReady(
+                        loadHomeFor(
+                            operation = operation,
                             ready = availabilityBlocked,
                             publishLoadingState = false,
                             autoNavigateEngagements = false,
@@ -365,15 +427,17 @@ internal class HomeCoordinator(
     }
 
     /**
-     * A cancellation requested while the admission outcome was being reconciled. It leaves
-     * the queue only if the reconciled Home still shows membership or an unknown outcome,
-     * and never after the reconciliation routed to an engagement or was superseded.
+     * A cancellation requested while the admission outcome was being reconciled. The whole
+     * admission (POST, follow-up reads) is one [HomeOperation], so the cancellation is bound
+     * to it: it leaves the queue only while that operation is still current (no newer
+     * search, leave, refresh or owner) and the reconciled Home still shows membership or an
+     * unknown outcome. Automatic engagement entry is suppressed once cancellation is pending.
      */
     private fun applyLateCancellation(attempt: QueueAdmission) {
         if (!attempt.cancelRequested || attempt.cancelHandled) return
         attempt.cancelHandled = true
+        if (!attempt.operation.isCurrent()) return
         val current = uiState.value as? RealsRootUiState.Ready ?: return
-        if (!current.session.sameProfileOwner(attempt.operation.session)) return
         val queued = current.home.homeState?.matchmaking?.inQueue == true ||
             current.home.homeReconcile == HomeReconcileNeed.Queue
         if (queued) leaveMatchmakingQueue()
@@ -394,6 +458,7 @@ internal class HomeCoordinator(
         if (pendingAdmission != null && pendingAdmission.operation.isCurrent()) {
             searchAttemptId += 1
             pendingAdmission.cancelRequested = true
+            pendingAdmission.operation.autoEntrySuppressed = true
             return
         }
 
@@ -512,7 +577,9 @@ internal class HomeCoordinator(
         uncertainWrite: Boolean,
         alwaysCheckQueue: Boolean = true,
     ) {
-        val snapshotResult = readSettledHomeSnapshot(operation.session) { dependencies.getHomeSnapshot() }
+        val snapshotResult = readSettledHomeSnapshot(operation.session, operation::isCurrent) {
+            dependencies.getHomeSnapshot()
+        }
         if (!operation.isCurrent()) return
         val snapshot = (snapshotResult as? ApiResult.Success)?.value
         val queueResult = if (snapshot != null && (alwaysCheckQueue || snapshot.home.matchmaking.inQueue)) {
@@ -547,6 +614,7 @@ internal class HomeCoordinator(
 
         val reachedIntent = intendedInQueue != null && snapshot!!.home.matchmaking.inQueue == intendedInQueue
         publishHomeSuccess(
+            operation = operation,
             ready = base,
             snapshot = snapshot!!,
             autoNavigateEngagements = false,
@@ -574,7 +642,8 @@ internal class HomeCoordinator(
             val result = dependencies.dismissSecondChat(cleanConnectionId)
             if (!operation.isCurrent()) return@launch
             when (result) {
-                is ApiResult.Success -> loadHomeForReady(
+                is ApiResult.Success -> loadHomeFor(
+                    operation = operation,
                     ready = pending.copy(
                         home = pending.home.copy(
                             homeLoading = true,
@@ -599,11 +668,34 @@ internal class HomeCoordinator(
     /**
      * Loads the home for an arbitrary [RealsRootUiState.Ready] state, optionally
      * publishing a loading indicator and auto-navigating to a pending engagement.
-     * The read is a new [HomeOperation]: a newer foreground operation, navigation or owner
-     * change discards its success, failure and routing. A failure keeps the last confirmed
-     * Home with reconciliation required.
+     * The read is a new [HomeOperation]: a newer foreground operation, replaced
+     * authentication, owner change or non-Ready navigation discards its success, failure,
+     * follow-up read and routing; same-owner Ready navigation keeps the newer destination.
+     * A failure keeps the last confirmed Home with reconciliation required.
      */
     suspend fun loadHomeForReady(
+        ready: RealsRootUiState.Ready,
+        publishLoadingState: Boolean = true,
+        autoNavigateEngagements: Boolean = false,
+        preloadedHome: HomeSnapshot? = null,
+        allowDraftHomeWithoutInteractions: Boolean = false,
+    ) {
+        val operation = beginHomeOperation(ready.session)
+        // Nothing, not even the loading state, is published for an obsolete authentication.
+        if (!operation.isCurrent()) return
+        loadHomeFor(
+            operation = operation,
+            ready = ready,
+            publishLoadingState = publishLoadingState,
+            autoNavigateEngagements = autoNavigateEngagements,
+            preloadedHome = preloadedHome,
+            allowDraftHomeWithoutInteractions = allowDraftHomeWithoutInteractions,
+        )
+    }
+
+    /** The Home read of [operation]; follow-up reads of a mutation stay in the mutation's operation. */
+    private suspend fun loadHomeFor(
+        operation: HomeOperation,
         ready: RealsRootUiState.Ready,
         publishLoadingState: Boolean = true,
         autoNavigateEngagements: Boolean = false,
@@ -616,9 +708,9 @@ internal class HomeCoordinator(
                 allowDraftHomeWithoutInteractions = allowDraftHome,
             ),
         )
-        val operation = beginHomeOperation(ready.session)
         if (preloadedHome != null && preloadedHome.belongsTo(ready.session)) {
             publishHomeSuccess(
+                operation = operation,
                 ready = readyForHome,
                 snapshot = preloadedHome,
                 autoNavigateEngagements = autoNavigateEngagements,
@@ -640,12 +732,13 @@ internal class HomeCoordinator(
         val homeResult = if (preloadedHome != null) {
             ApiResult.Failure(HomeSnapshotOwnerMismatch)
         } else {
-            readSettledHomeSnapshot(ready.session) { dependencies.getHomeSnapshot() }
+            readSettledHomeSnapshot(ready.session, operation::isCurrent) { dependencies.getHomeSnapshot() }
         }
         if (!operation.isCurrent()) return
         when (homeResult) {
             is ApiResult.Success -> {
                 publishHomeSuccess(
+                    operation = operation,
                     ready = readyForHome,
                     snapshot = homeResult.value,
                     autoNavigateEngagements = autoNavigateEngagements,
@@ -661,7 +754,9 @@ internal class HomeCoordinator(
      * Returns from profile management to Home. Search stays disabled (homeLoading) while
      * the return is verified. A retained same-owner Home is reused after one status read
      * when it is provably current (see [canReuseRetainedHomeAfterProfileManagement] and
-     * [HomeStatus.confirmsRetainedHome]); otherwise the full snapshot is read.
+     * [HomeStatus.confirmsRetainedHome]); otherwise the full snapshot is read. If the user
+     * navigated meanwhile (for example, reopened management), the return neither closes
+     * management nor starts the fallback read: an unconfirmed Home stays reconcile-required.
      */
     fun closeProfileManagementWithHomeReload(current: RealsRootUiState.Ready) {
         if (current.session.profileSnapshot !is com.reals.app.domain.model.ProfileSnapshot.Found) return
@@ -683,14 +778,29 @@ internal class HomeCoordinator(
                 // An obsolete return must not reuse, fall back to a full read or publish.
                 if (!operation.isCurrent()) return@launch
                 val latest = uiState.value as? RealsRootUiState.Ready
-                if (
-                    status != null &&
+                val confirmed = status != null &&
                     latest != null &&
                     latest.isUnchangedHomeReturnOf(loading) &&
                     status.confirmsRetainedHome(latest.home)
-                ) {
+                if (operation.hasNavigatedAway()) {
+                    operation.publish(
+                        loading.copy(
+                            home = loading.home.copy(
+                                homeLoading = false,
+                                homeReconcile = if (confirmed) {
+                                    loading.home.homeReconcile
+                                } else {
+                                    loading.home.homeReconcile.afterFailedHomeRead()
+                                },
+                            ),
+                        ),
+                    )
+                    return@launch
+                }
+                if (confirmed) {
                     routeFromHomeScreenModel(
-                        ready = latest.copy(
+                        operation = operation,
+                        ready = latest!!.copy(
                             editingActiveProfile = false,
                             profileManagementDestination = null,
                             home = latest.home.copy(homeLoading = false),
@@ -701,7 +811,9 @@ internal class HomeCoordinator(
                 }
             }
 
-            val homeResult = readSettledHomeSnapshot(current.session) { dependencies.getHomeSnapshot() }
+            val homeResult = readSettledHomeSnapshot(current.session, operation::isCurrent) {
+                dependencies.getHomeSnapshot()
+            }
             if (!operation.isCurrent()) return@launch
             when (homeResult) {
                 is ApiResult.Success -> {
@@ -715,11 +827,12 @@ internal class HomeCoordinator(
                     )
                     if (homeResult.value.home.canRemainInHomeForProfileStatus()) {
                         routeFromHomeScreenModel(
+                            operation = operation,
                             ready = refreshed,
                             autoNavigateEngagements = false,
                         )
                     } else {
-                        uiState.value = refreshed
+                        operation.publish(refreshed)
                     }
                 }
 
@@ -753,10 +866,12 @@ internal class HomeCoordinator(
         )
         val operation = beginHomeOperation(session)
 
+        if (!operation.isCurrent()) return
         val enqueueResult = dependencies.enqueueMatchmaking(location)
         if (!operation.isCurrent()) return
         when (enqueueResult) {
-            is ApiResult.Success -> loadHomeForReady(
+            is ApiResult.Success -> loadHomeFor(
+                operation = operation,
                 ready = ready.copy(
                     home = ready.home.copy(
                         matchmakingBlockedReason = null,
@@ -813,7 +928,8 @@ internal class HomeCoordinator(
                     operation.publish(readyForRefresh)
                 }
 
-                loadHomeForReady(
+                loadHomeFor(
+                    operation = operation,
                     ready = readyForRefresh,
                     publishLoadingState = false,
                     autoNavigateEngagements = false,
@@ -875,9 +991,11 @@ internal class HomeCoordinator(
 
     /**
      * Installs a confirmed snapshot and routes from it. Callers check ownership first;
-     * automatic engagement entry is allowed only when no reconciliation remains.
+     * automatic engagement entry is allowed only when no reconciliation remains. [operation]
+     * is null only for a silent poll, which installs onto the latest state itself.
      */
     private suspend fun publishHomeSuccess(
+        operation: HomeOperation?,
         ready: RealsRootUiState.Ready,
         snapshot: HomeSnapshot,
         autoNavigateEngagements: Boolean,
@@ -885,6 +1003,7 @@ internal class HomeCoordinator(
         error: ApiError? = null,
     ) {
         routeFromHomeScreenModel(
+            operation = operation,
             ready = readyWithHomeSuccess(
                 ready = ready,
                 snapshot = snapshot,
@@ -954,19 +1073,35 @@ internal class HomeCoordinator(
         }
     }
 
+    /**
+     * Publishes [ready] (merged onto the latest Ready state by [operation]) or leaves Home
+     * for an engagement. Once the user navigated elsewhere or a cancellation is pending for
+     * [operation], it never enters an engagement (not even a pending first chat, which
+     * otherwise opens regardless of [autoNavigateEngagements]); the engagement stays on Home.
+     */
     private suspend fun routeFromHomeScreenModel(
+        operation: HomeOperation?,
         ready: RealsRootUiState.Ready,
         autoNavigateEngagements: Boolean,
     ) {
+        val mayEnterEngagement = operation?.canEnterEngagementAutomatically() != false
+        fun stayHome() {
+            if (operation != null) operation.publish(ready) else uiState.value = ready
+            (uiState.value as? RealsRootUiState.Ready)?.let(::syncPendingVisualReviewPhotoPrefetch)
+        }
         val home = ready.homeState ?: run {
-            uiState.value = ready
-            syncPendingVisualReviewPhotoPrefetch(ready)
+            stayHome()
             return
         }
 
         if (!home.canRemainInHomeForProfileStatus() && !ready.home.allowDraftHomeWithoutInteractions) {
             cancelPendingVisualReviewPhotoPrefetch()
             onReloadActiveSession(ready.session.user)
+            return
+        }
+
+        if (!mayEnterEngagement) {
+            stayHome()
             return
         }
 
@@ -979,10 +1114,7 @@ internal class HomeCoordinator(
                 autoNavigate = autoNavigateEngagements,
             )
         ) {
-            HomeRoute.StayHome -> {
-                uiState.value = ready
-                syncPendingVisualReviewPhotoPrefetch(ready)
-            }
+            HomeRoute.StayHome -> stayHome()
             is HomeRoute.OpenFirstChat -> {
                 cancelPendingVisualReviewPhotoPrefetch()
                 onOpenFirstChat(
@@ -1073,6 +1205,66 @@ internal fun ApiError.isDefiniteRejection(): Boolean = when (this) {
 /** A confirmed Home read resolves a failed read but never an uncertain queue write. */
 private fun HomeReconcileNeed.afterConfirmedHomeRead(): HomeReconcileNeed =
     if (this == HomeReconcileNeed.Queue) HomeReconcileNeed.Queue else HomeReconcileNeed.None
+
+/** An unconfirmed Home requires a full read; an uncertain queue write still requires the queue. */
+private fun HomeReconcileNeed.afterFailedHomeRead(): HomeReconcileNeed =
+    if (this == HomeReconcileNeed.Queue) HomeReconcileNeed.Queue else HomeReconcileNeed.Home
+
+/** Where the user is among Ready destinations; Home reads never own it. */
+private data class HomeNavigation(
+    val surface: HomeSurface,
+    val editingActiveProfile: Boolean,
+    val profileManagementDestination: ProfileManagementDestination?,
+    val notificationPreferencesOpen: Boolean,
+    val affinityQuestionnaireOpen: Boolean,
+    val profileQuestionsOpen: Boolean,
+)
+
+private fun RealsRootUiState.Ready.homeNavigation() = HomeNavigation(
+    surface = home.surface,
+    editingActiveProfile = editingActiveProfile,
+    profileManagementDestination = profileManagementDestination,
+    notificationPreferencesOpen = notificationPreferences.open,
+    affinityQuestionnaireOpen = affinityQuestionnaire.open,
+    profileQuestionsOpen = profileQuestions.open,
+)
+
+/**
+ * Three-way merge of a Home operation result ([this]) onto the latest same-owner Ready
+ * state ([theirs]), relative to the state the operation started from ([base]). Home data
+ * is the operation's. Every other part keeps a change made by someone else after [base];
+ * otherwise the operation's value applies (it may intentionally reset, for example, when
+ * returning Home). Navigation is the user's once they navigated away. The session keeps a
+ * newer profile and takes only the profile status of a newly installed snapshot.
+ */
+private fun RealsRootUiState.Ready.mergedOnto(
+    base: RealsRootUiState.Ready,
+    theirs: RealsRootUiState.Ready,
+    keepTheirNavigation: Boolean,
+): RealsRootUiState.Ready {
+    fun <T> pick(ours: T, base: T, theirs: T): T = if (theirs == base) ours else theirs
+    val navigation = if (keepTheirNavigation) theirs else this
+    val installedHome = home.homeState?.takeIf { it !== theirs.home.homeState }
+    val mergedSession = when {
+        theirs.session == base.session -> session
+        installedHome != null -> theirs.session.withProfileStatusFrom(installedHome)
+        else -> theirs.session
+    }
+    return copy(
+        session = mergedSession,
+        profileOp = pick(profileOp, base.profileOp, theirs.profileOp),
+        photos = pick(photos, base.photos, theirs.photos),
+        home = home.copy(surface = navigation.home.surface),
+        account = pick(account, base.account, theirs.account),
+        notificationPreferences = pick(notificationPreferences, base.notificationPreferences, theirs.notificationPreferences),
+        editingActiveProfile = navigation.editingActiveProfile,
+        profileManagementDestination = navigation.profileManagementDestination,
+        affinityHomeSummary = pick(affinityHomeSummary, base.affinityHomeSummary, theirs.affinityHomeSummary),
+        affinityQuestionnaire = pick(affinityQuestionnaire, base.affinityQuestionnaire, theirs.affinityQuestionnaire),
+        profileQuestions = pick(profileQuestions, base.profileQuestions, theirs.profileQuestions),
+        ownerPreview = pick(ownerPreview, base.ownerPreview, theirs.ownerPreview),
+    )
+}
 
 /** Keeps the last confirmed Home (if any) visible but unconfirmed. */
 private fun RealsRootUiState.Ready.withFailedHomeRead(error: ApiError): RealsRootUiState.Ready = copy(

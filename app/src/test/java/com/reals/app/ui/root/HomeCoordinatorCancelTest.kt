@@ -1,5 +1,6 @@
 package com.reals.app.ui.root
 
+import com.reals.app.core.network.ApiError
 import com.reals.app.data.repository.ChatRepository
 import com.reals.app.data.repository.MatchmakingRepository
 import com.reals.app.data.repository.MeRepository
@@ -289,7 +290,7 @@ class HomeCoordinatorCancelTest {
     }
 
     @Test
-    fun `silent home poll full home failure after new version remains silent`() = runBlocking {
+    fun `silent home poll full home failure after new version keeps Home without loading but requires reconciliation`() = runBlocking {
         val api = FakeRealsApi().apply {
             homeStatusResponse = Response.success(TestDtos.homeStatus(version = 19, dirty = true))
             homeResponse = backendErrorResponse(500, "SERVER_ERROR")
@@ -303,7 +304,9 @@ class HomeCoordinatorCancelTest {
 
         assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
-        assertEquals(null, ready.home.homeError)
+        // The status proved the retained Home stale: Search is blocked with a retry, no spinner.
+        assertTrue(ready.home.homeError is ApiError.Backend)
+        assertEquals(HomeReconcileNeed.Home, ready.home.homeReconcile)
         assertEquals(18L, ready.home.homeStatusVersion)
         assertEquals(false, ready.home.homeLoading)
         assertEquals(false, ready.home.homeState?.matchmaking?.inQueue)

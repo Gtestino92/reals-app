@@ -63,13 +63,17 @@ internal fun HomeStatus.reachesBoundary(boundary: String?): Boolean =
  * settled ([needsFollowUpRead] is false) and belongs to [owner]. An unsettled snapshot is
  * never returned as confirmed: a failed follow-up, or a follow-up that is still unsettled,
  * is a failure, so callers keep the last confirmed Home and require reconciliation.
- * A snapshot for another owner fails immediately without another read.
+ * A snapshot for another owner fails immediately without another read. The follow-up read
+ * is skipped when [canContinue] reports that the caller no longer owns the result.
  */
 internal suspend fun readSettledHomeSnapshot(
     owner: ProvisionedSession,
+    canContinue: () -> Boolean = { true },
     read: suspend () -> ApiResult<HomeSnapshot>,
 ): ApiResult<HomeSnapshot> {
-    repeat(MAX_HOME_SNAPSHOT_ATTEMPTS) {
+    repeat(MAX_HOME_SNAPSHOT_ATTEMPTS) { attempt ->
+        // A follow-up read is dispatched only while the caller still owns the result.
+        if (attempt > 0 && !canContinue()) return ApiResult.Failure(HomeReadSuperseded)
         when (val result = read()) {
             is ApiResult.Failure -> return result
             is ApiResult.Success -> {
@@ -82,6 +86,9 @@ internal suspend fun readSettledHomeSnapshot(
 }
 
 internal const val MAX_HOME_SNAPSHOT_ATTEMPTS = 2
+
+/** The caller stopped owning the read before its follow-up attempt; nothing was read again. */
+internal val HomeReadSuperseded = ApiError.Unexpected("Home read superseded before its follow-up.")
 
 /** Two snapshots in a row were not reconciled or crossed a boundary while projecting. */
 internal val HomeSnapshotUnsettled = ApiError.Unexpected("Home snapshot did not settle.")
