@@ -106,7 +106,7 @@ internal class SecondChatCoordinator(
         current: RealsRootUiState.SecondChat,
         row: ChatMessage,
         monotonicNowMillis: Long = System.nanoTime() / 1_000_000L,
-    ): String? {
+    ): ChatAudioRenewal? {
         val chat = current.chat ?: return null
         return current.historyOwner.renewAudioUrl(
             dependencies.getChatAudioUrl, onHistoryChanged, onMediaConflict,

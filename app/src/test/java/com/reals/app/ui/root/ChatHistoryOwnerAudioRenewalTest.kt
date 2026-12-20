@@ -25,6 +25,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,8 +49,10 @@ class ChatHistoryOwnerAudioRenewalTest {
         return (result as com.reals.app.core.network.ApiResult.Success).value
     }
 
-    private suspend fun renew(row: ChatMessage, nowMillis: Long = 0L): String? =
+    private suspend fun renewal(row: ChatMessage, nowMillis: Long = 0L): ChatAudioRenewal? =
         owner.renewAudioUrl(getAudioUrl, {}, { conflicts++ }, USER, CHAT, row, nowMillis)
+
+    private suspend fun renew(row: ChatMessage, nowMillis: Long = 0L): String? = renewal(row, nowMillis)?.url
 
     private fun renewals() = api.calls.count { it == "getChatAudioUrl" }
 
@@ -79,7 +82,7 @@ class ChatHistoryOwnerAudioRenewalTest {
         assertNull(renew(text))
         assertNull(renew(partner.copy(chatSessionId = "chat-2")))
         assertNull(renew(partner.copy(id = " ")))
-        assertNull(owner.renewAudioUrl(getAudioUrl, {}, {}, USER, "chat-2", partner.copy(chatSessionId = "chat-2"), 0L))
+        assertNull(owner.renewAudioUrl(getAudioUrl, {}, {}, USER, "chat-2", partner.copy(chatSessionId = "chat-2"), 0L)?.url)
         assertNull(renew(owner.protect(partner.copy(historyGeneration = null), USER)))
         assertEquals(0, renewals())
 
@@ -218,6 +221,67 @@ class ChatHistoryOwnerAudioRenewalTest {
 
         assertNull(waiter.await())
         assertEquals(CounterpartAudioAccess.ALLOWED, owner.access)
+    }
+
+    @Test
+    fun `a shared waiter revalidates its row after the leader completes`() = runTest {
+        val partner = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single()
+        val gate = CompletableDeferred<Unit>()
+        api.beforeGetChatAudioUrlResponse = { gate.await() }
+
+        // The leader is validated at completion; access is withheld before the waiter resumes.
+        val leader = async { renew(partner).also { owner.withholdUntilFreshHistory() } }
+        val waiter = async { renew(partner) }
+        runCurrent()
+        gate.complete(Unit)
+
+        assertEquals("https://renewed.test/partner", leader.await())
+        assertNull(waiter.await())
+        assertEquals(1, renewals())
+    }
+
+    @Test
+    fun `UNKNOWN then fresh ALLOWED history while a renewal and a waiter are outstanding yields nothing`() = runTest {
+        val old = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single()
+        val gate = CompletableDeferred<Unit>()
+        api.beforeGetChatAudioUrlResponse = { gate.await() }
+
+        val leader = async { renew(old) }
+        runCurrent()
+        owner.withholdUntilFreshHistory()
+        val fresh = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other", url = "https://history.test/fresh"))
+            .single()
+        assertTrue(fresh.historyGeneration != old.historyGeneration)
+        // The newly authorized row joins the call issued for the older generation and must not inherit it.
+        val waiter = async { renew(fresh) }
+        runCurrent()
+        gate.complete(Unit)
+
+        assertNull(leader.await())
+        assertNull(waiter.await())
+        assertEquals(1, renewals())
+        api.beforeGetChatAudioUrlResponse = {}
+        assertEquals("https://renewed.test/partner", renew(fresh, nowMillis = 5_000L))
+    }
+
+    @Test
+    fun `a renewal from an older generation is never publishable on a newly authorized row`() = runTest {
+        val rows = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other"), TestDtos.audioChatMessage("mine"))
+        val old = rows.single { it.id == "partner" }
+        val mine = rows.single { it.id == "mine" }
+        val oldRenewal = checkNotNull(renewal(old))
+        val mineRenewal = checkNotNull(renewal(mine))
+        assertTrue(owner.canPublishRenewal(oldRenewal, old))
+
+        owner.withholdUntilFreshHistory()
+        val fresh = loadHistory(TestDtos.audioChatMessage("partner", senderId = "other")).single { it.id == "partner" }
+
+        assertFalse(owner.canPublishRenewal(oldRenewal, old))
+        assertFalse(owner.canPublishRenewal(oldRenewal, fresh))
+        // Own audio is not generation-bound and stays publishable even when counterpart audio is restricted.
+        owner.restrict()
+        assertTrue(owner.canPublishRenewal(mineRenewal, mine))
+        assertFalse(owner.canPublishRenewal(oldRenewal, fresh))
     }
 
     private fun rateLimited(retryAfter: String?): Response<ChatAudioUrlResponseDto> {

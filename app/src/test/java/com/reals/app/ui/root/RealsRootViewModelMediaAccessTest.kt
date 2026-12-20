@@ -356,6 +356,76 @@ class RealsRootViewModelMediaAccessTest : ChatHistoryViewModelFixture() {
         }
     }
 
+    @Test
+    fun `renewal publication never overwrites a newer history source or a newly authorized row`() = runTest(dispatcher) {
+        for (first in listOf(true, false)) {
+            for (reauthorize in listOf(false, true)) {
+                val api = FakeRealsApi()
+                val vm = viewModel(api)
+                vm.setState(if (first) firstChatState(emptyList()) else secondChatState(emptyList()))
+                fun partnerRow() = when (val state = vm.uiState.value) {
+                    is RealsRootUiState.FirstChat -> state.messages
+                    is RealsRootUiState.SecondChat -> state.messages
+                    else -> error("History owner lost")
+                }.single { it.id == "partner" }
+                api.chatMessagesResponse = chatMessagesPayload(listOf(TestDtos.audioChatMessage("partner", senderId = "other")))
+                vm.loadHistory(api)
+                val gate = CompletableDeferred<Unit>()
+                api.beforeGetChatAudioUrlResponse = { gate.await() }
+                var result: String? = "unset"
+                val job = launch {
+                    result = if (first) vm.refreshFirstChatAudioUrl("partner") else vm.refreshSecondChatAudioUrl("partner")
+                }
+                runCurrent()
+
+                if (reauthorize) {
+                    // UNKNOWN withdraws, then a fresh ALLOWED read authorizes a new generation of the row.
+                    api.chatHistoryHeaders = Headers.Builder().build()
+                    vm.loadHistory(api)
+                    assertTrue(partnerRow().withdrawn)
+                    api.chatHistoryHeaders = accessHeaders("ALLOWED")
+                }
+                // An authoritative history read replaces the source while the renewal is outstanding.
+                api.chatMessagesResponse = chatMessagesPayload(
+                    listOf(TestDtos.audioChatMessage("partner", senderId = "other", url = "https://history.test/newer"))
+                )
+                vm.loadHistory(api)
+                gate.complete(Unit)
+                job.join()
+
+                val label = "first=$first reauthorize=$reauthorize"
+                assertEquals(label, null, result)
+                assertFalse(label, partnerRow().withdrawn)
+                assertEquals(label, "https://history.test/newer", partnerRow().audio?.url)
+            }
+        }
+    }
+
+    @Test
+    fun `concurrent renewals of one audio share one call and both publish the same URL`() = runTest(dispatcher) {
+        for (first in listOf(true, false)) {
+            val api = FakeRealsApi()
+            val vm = viewModel(api)
+            vm.setState(if (first) firstChatState(emptyList()) else secondChatState(emptyList()))
+            api.chatMessagesResponse = chatMessagesPayload(listOf(TestDtos.audioChatMessage("partner", senderId = "other")))
+            vm.loadHistory(api)
+            val gate = CompletableDeferred<Unit>()
+            api.beforeGetChatAudioUrlResponse = { gate.await() }
+            val results = mutableListOf<String?>()
+            val jobs = List(2) {
+                launch {
+                    results += if (first) vm.refreshFirstChatAudioUrl("partner") else vm.refreshSecondChatAudioUrl("partner")
+                }
+            }
+            runCurrent()
+            gate.complete(Unit)
+            jobs.forEach { it.join() }
+
+            assertEquals(listOf("https://renewed.test/partner", "https://renewed.test/partner"), results)
+            assertEquals(1, api.calls.count { it == "getChatAudioUrl" })
+        }
+    }
+
     private fun accessHeaders(value: String) =
         Headers.Builder().add("X-Reals-Counterpart-Audio-Access", value).build()
 }

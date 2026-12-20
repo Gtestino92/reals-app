@@ -895,12 +895,12 @@ class RealsRootViewModel(
         if (!current.canPlayHistory()) return null
         val row = current.messages.firstOrNull { it.id == messageId } ?: return null
         val instanceKey = current.expiryKey()
-        val url = secondChatCoordinator.renewAudioUrl(current, row) ?: return null
+        val renewal = secondChatCoordinator.renewAudioUrl(current, row) ?: return null
         val latest = _uiState.value as? RealsRootUiState.SecondChat ?: return null
         if (!latest.matches(instanceKey) || !latest.canPlayHistory()) return null
-        val messages = latest.messages.withRenewedAudioUrl(row, url) ?: return null
-        installChatResult(latest.copy(messages = messages))
-        return remoteAudio(latest.historyOwner, messageId)?.audio?.url?.takeIf { it == url }
+        val messages = latest.messages.withRenewedAudioUrl(row, renewal, latest.historyOwner) ?: return null
+        if (messages !== latest.messages) installChatResult(latest.copy(messages = messages))
+        return remoteAudio(latest.historyOwner, messageId)?.audio?.url?.takeIf { it == renewal.url }
     }
 
     fun retrySecondChatMessage(localId: String) {
@@ -1752,13 +1752,13 @@ class RealsRootViewModel(
         val row = current.messages.firstOrNull { it.id == messageId } ?: return null
         val matchId = current.matchId
         val chatId = current.chatId
-        val url = firstChatCoordinator.renewAudioUrl(current, row) ?: return null
+        val renewal = firstChatCoordinator.renewAudioUrl(current, row) ?: return null
         val newest = _uiState.value as? RealsRootUiState.FirstChat ?: return null
         if (newest.historyOwner !== current.historyOwner || newest.matchId != matchId || newest.chatId != chatId) return null
         if (!newest.canPlayHistory()) return null
-        val messages = newest.messages.withRenewedAudioUrl(row, url) ?: return null
-        installChatResult(newest.copy(messages = messages))
-        return remoteAudio(newest.historyOwner, messageId)?.audio?.url?.takeIf { it == url }
+        val messages = newest.messages.withRenewedAudioUrl(row, renewal, newest.historyOwner) ?: return null
+        if (messages !== newest.messages) installChatResult(newest.copy(messages = messages))
+        return remoteAudio(newest.historyOwner, messageId)?.audio?.url?.takeIf { it == renewal.url }
     }
 
     fun retryFirstChatMessage(localId: String) {
@@ -3127,16 +3127,25 @@ class RealsRootViewModelFactory(
 }
 
 /**
- * Replaces only the URL of the renewed row, and only while that row is still the same audio of the same sender.
- * Every other field (reaction, reply, generation) stays as displayed now. Null when the row is gone or changed.
+ * Replaces only the URL of the renewed row, and only while that row is still the same audio of the same sender, of
+ * the generation the renewal was issued for, and still authorized ([ChatHistoryOwner.canPublishRenewal], checked
+ * synchronously here). Every other field (reaction, reply, generation) stays as displayed now. Returns this list
+ * unchanged when a caller sharing the same renewal already installed it. Null when the row is gone, changed, newly
+ * authorized, or its source was replaced by an authoritative history update after the request: that newer source
+ * is kept.
  */
-private fun List<ChatMessage>.withRenewedAudioUrl(requested: ChatMessage, url: String): List<ChatMessage>? {
+private fun List<ChatMessage>.withRenewedAudioUrl(
+    requested: ChatMessage,
+    renewal: ChatAudioRenewal,
+    owner: ChatHistoryOwner,
+): List<ChatMessage>? {
     val displayed = firstOrNull { it.id == requested.id } ?: return null
     val audio = displayed.audio ?: return null
-    if (displayed.withdrawn || displayed.senderId != requested.senderId || displayed.messageType != requested.messageType) {
-        return null
-    }
-    return map { if (it.id == displayed.id) it.copy(audio = audio.copy(url = url)) else it }
+    if (displayed.senderId != requested.senderId || displayed.messageType != requested.messageType) return null
+    if (!owner.canPublishRenewal(renewal, displayed)) return null
+    if (audio.url == renewal.url) return this
+    if (audio != requested.audio) return null
+    return map { if (it.id == displayed.id) it.copy(audio = audio.copy(url = renewal.url)) else it }
 }
 
 private data class SecondChatExpiryKey(

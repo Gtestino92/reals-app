@@ -26,7 +26,7 @@ class ChatHistoryOwner {
     private var participant: Pair<String, String>? = null
     private var needsBoundedRead = false
     internal var lifecycleRefreshScheduled = false
-    private val audioRenewals = mutableMapOf<String, CompletableDeferred<String?>>()
+    private val audioRenewals = mutableMapOf<String, CompletableDeferred<ChatAudioRenewal?>>()
     private val lastAudioRenewalStart = mutableMapOf<String, Long>()
     private val audioRenewalStarts = ArrayDeque<Long>()
     private var audioRenewalRetryAtMillis = Long.MIN_VALUE
@@ -115,7 +115,9 @@ class ChatHistoryOwner {
      * The access header can only withdraw: RESTRICTED restricts and a missing header withholds counterpart audio
      * until a fresh history read, while ALLOWED never reauthorizes, so an older ALLOWED cannot undo a newer
      * restriction. Counterpart URLs are returned only while access stayed ALLOWED in the generation that issued the
-     * row and the request. Returns null on any doubt; the caller still checks screen ownership before installing.
+     * row and the request. A caller that joined a shared call revalidates its own row after awaiting it. The result
+     * carries that ownership to publication ([canPublishRenewal]). Returns null on any doubt; the caller still checks
+     * screen ownership before installing.
      */
     internal suspend fun renewAudioUrl(
         getAudioUrl: GetChatAudioUrlUseCase,
@@ -125,14 +127,16 @@ class ChatHistoryOwner {
         chatId: String,
         row: ChatMessage,
         monotonicNowMillis: Long,
-    ): String? {
+    ): ChatAudioRenewal? {
         val messageId = row.id
         if (messageId.isBlank() || chatId.isBlank() || row.chatSessionId != chatId) return null
         if (row.messageType != ChatMessageType.Audio || row.withdrawn) return null
         if (participant != null && participant != userId to chatId) return null
         val counterpart = row.senderId != userId
         if (counterpart && (access != CounterpartAudioAccess.ALLOWED || row.historyGeneration != generation)) return null
-        audioRenewals[messageId]?.let { return it.await() }
+        // The shared result was validated for the leader's row when it completed; this caller resumes later and
+        // may hold a row of another generation, so it is checked again here.
+        audioRenewals[messageId]?.let { shared -> return shared.await()?.takeIf { canPublishRenewal(it, row) } }
         if (monotonicNowMillis < audioRenewalRetryAtMillis) return null
         lastAudioRenewalStart[messageId]?.let { if (monotonicNowMillis - it < AUDIO_RENEWAL_MESSAGE_COOLDOWN_MILLIS) return null }
         while (audioRenewalStarts.isNotEmpty() && monotonicNowMillis - audioRenewalStarts.first() >= AUDIO_RENEWAL_WINDOW_MILLIS) {
@@ -141,9 +145,9 @@ class ChatHistoryOwner {
         if (audioRenewalStarts.size >= AUDIO_RENEWAL_MAX_STARTS) return null
         audioRenewalStarts.addLast(monotonicNowMillis)
         lastAudioRenewalStart[messageId] = monotonicNowMillis
-        val shared = CompletableDeferred<String?>()
+        val shared = CompletableDeferred<ChatAudioRenewal?>()
         audioRenewals[messageId] = shared
-        var renewed: String? = null
+        var renewed: ChatAudioRenewal? = null
         try {
             val started = generation
             val result = getAudioUrl(chatId, messageId) { observed ->
@@ -169,8 +173,16 @@ class ChatHistoryOwner {
                     val response = result.value
                     val authorized = !counterpart ||
                         (access == CounterpartAudioAccess.ALLOWED && generation == started && row.historyGeneration == generation)
-                    if (response.chatId == chatId && response.messageId == messageId && authorized) {
-                        renewed = response.url.takeIf { it.isPlayableAudioUrl() }
+                    if (response.chatId == chatId && response.messageId == messageId && authorized &&
+                        response.url.isPlayableAudioUrl()
+                    ) {
+                        renewed = ChatAudioRenewal(
+                            messageId = messageId,
+                            url = response.url,
+                            counterpart = counterpart,
+                            ownerGeneration = started,
+                            rowGeneration = row.historyGeneration,
+                        )
                     }
                 }
             }
@@ -179,6 +191,19 @@ class ChatHistoryOwner {
             shared.complete(renewed)
             if (audioRenewals[messageId] === shared) audioRenewals.remove(messageId)
         }
+    }
+
+    /**
+     * Whether [renewal] may still be installed on, or returned for, [row]: the same message and row generation and,
+     * for counterpart audio, access still ALLOWED in the generation that issued both the row and the renewal.
+     * Synchronous, so the caller checks it immediately before publishing.
+     */
+    internal fun canPublishRenewal(renewal: ChatAudioRenewal, row: ChatMessage): Boolean {
+        if (row.id != renewal.messageId || row.withdrawn || row.historyGeneration != renewal.rowGeneration) return false
+        if (!renewal.counterpart) return true
+        return access == CounterpartAudioAccess.ALLOWED &&
+            generation == renewal.ownerGeneration &&
+            row.historyGeneration == generation
     }
 
     internal fun protect(row: ChatMessage, userId: String): ChatMessage {
@@ -190,6 +215,15 @@ class ChatHistoryOwner {
         )
     }
 }
+
+/** A renewed URL with the ownership it was issued under; never persisted or logged. */
+internal data class ChatAudioRenewal(
+    val messageId: String,
+    val url: String,
+    val counterpart: Boolean,
+    val ownerGeneration: Long,
+    val rowGeneration: Long?,
+)
 
 internal const val AUDIO_RENEWAL_MESSAGE_COOLDOWN_MILLIS = 5_000L
 internal const val AUDIO_RENEWAL_WINDOW_MILLIS = 60_000L
