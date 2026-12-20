@@ -145,6 +145,7 @@ class RealsRootViewModel(
         pendingVisualReviewPhotoPrefetcher = pendingVisualReviewPhotoPrefetcher,
         getVisualProfile = dependencies.visualApproval.getVisualProfile::invoke,
         isSessionCurrent = { session -> sessionCoordinator.isLoadedSessionCurrent(session) },
+        liveAuthenticationSessionId = { sessionCoordinator.liveAuthenticationSessionId() },
     )
     val uiState: StateFlow<RealsRootUiState> = _uiState.asStateFlow()
 
@@ -165,6 +166,7 @@ class RealsRootViewModel(
         observeUserPairBlocked()
         observePendingSecondChatStartedHomeOpenInvalidation()
         observePendingVisualReviewPhotoPrefetchInvalidation()
+        observeRetainedHomeInvalidation()
         viewModelScope.launch {
             var previousHistoryOwner: ChatHistoryOwner? = null
             _uiState.collect { state ->
@@ -249,6 +251,7 @@ class RealsRootViewModel(
     fun signOut() {
         pendingSecondChatStartedHomeOpen = false
         homeCoordinator.cancelPendingVisualReviewPhotoPrefetch()
+        homeCoordinator.clearRetainedHome()
         val state = _uiState.value
         val legalResume = (state as? RealsRootUiState.LegalRequirements)?.resumeContext as? LegalResumeContext.ExistingState
         if (state.chatHistoryOwner != null || legalResume?.state?.chatHistoryOwner != null) {
@@ -609,7 +612,7 @@ class RealsRootViewModel(
 
     fun openFirstChat(matchId: String, chatId: String? = null) {
         val session = when (val current = _uiState.value) {
-            is RealsRootUiState.Ready -> current.session
+            is RealsRootUiState.Ready -> current.session.also { homeCoordinator.retainHomeFrom(current) }
             is RealsRootUiState.FirstChat -> current.session
             else -> return
         }
@@ -673,7 +676,7 @@ class RealsRootViewModel(
         partnerName: String? = null,
     ) {
         val session = when (val current = _uiState.value) {
-            is RealsRootUiState.Ready -> current.session
+            is RealsRootUiState.Ready -> current.session.also { homeCoordinator.retainHomeFrom(current) }
             is RealsRootUiState.SecondChat -> current.session
             else -> return
         }
@@ -1097,6 +1100,7 @@ class RealsRootViewModel(
         val originState = current
         val instanceKey = VisualApprovalInstanceKey(cleanMatchId)
         homeCoordinator.cancelPendingVisualReviewPhotoPrefetch()
+        (current as? RealsRootUiState.Ready)?.let(homeCoordinator::retainHomeFrom)
 
         viewModelScope.launch {
             val result = visualApprovalCoordinator.open(
@@ -1165,6 +1169,7 @@ class RealsRootViewModel(
         val cleanConnectionId = connectionId.trim()
         val cleanMatchId = matchId.trim()
         if (cleanConnectionId.isBlank() || cleanMatchId.isBlank()) return
+        (current as? RealsRootUiState.Ready)?.let(homeCoordinator::retainHomeFrom)
 
         openScheduling(
             session = session,
@@ -1405,6 +1410,7 @@ class RealsRootViewModel(
         val originState = current
         val instanceKey = PartnerProfileInstanceKey(cleanMatchId)
         homeCoordinator.cancelPendingVisualReviewPhotoPrefetch()
+        (current as? RealsRootUiState.Ready)?.let(homeCoordinator::retainHomeFrom)
 
         viewModelScope.launch {
             val result = partnerProfileCoordinator.load(
@@ -2158,16 +2164,10 @@ class RealsRootViewModel(
 
             is VisualApprovalFlowResult.ReloadHome -> {
                 result.hideVisualMatchId?.let(homeCoordinator::hideVisualReviewLocally)
-                homeCoordinator.loadHomeForReady(
-                    ready = RealsRootUiState.Ready(
-                        session = result.session,
-                        home = HomeUiState(
-                            homeLoading = true,
-                            homeMessage = result.message,
-                        ),
-                    ),
+                homeCoordinator.returnHome(
+                    session = result.session,
+                    message = result.message,
                     autoNavigateEngagements = result.autoNavigateEngagements,
-                    allowDraftHomeWithoutInteractions = true,
                 )
             }
         }
@@ -2195,18 +2195,11 @@ class RealsRootViewModel(
             is FirstChatActionResult.ReloadHome -> {
                 (_uiState.value as? RealsRootUiState.FirstChat)?.audioDraft?.deleteFile()
                 result.hideFirstChatMatchId?.let(homeCoordinator::hideFirstChatLocally)
-                homeCoordinator.loadHomeForReady(
-                    ready = RealsRootUiState.Ready(
-                        session = result.session,
-                        home = HomeUiState(
-                            homeLoading = true,
-                            homeMessage = result.message,
-                            matchmakingBlockedReason = null,
-                        ),
-                    ),
-                    publishLoadingState = true,
+                homeCoordinator.returnHome(
+                    session = result.session,
+                    message = result.message,
                     autoNavigateEngagements = result.autoNavigateEngagements,
-                    allowDraftHomeWithoutInteractions = true,
+                    keepLocalMatchmakingBlocker = false,
                 )
             }
         }
@@ -2589,6 +2582,7 @@ class RealsRootViewModel(
                 if (!current.hasTerminalAuthFailure()) return@collect
                 cancelSilentRefreshFor(current)
                 pendingSecondChatStartedHomeOpen = false
+                homeCoordinator.clearRetainedHome()
                 sessionInvalidationJob = launch {
                     sessionCoordinator.invalidateTerminalSession()
                 }
@@ -2603,6 +2597,7 @@ class RealsRootViewModel(
                 val error = current.accountBannedError() ?: return@collect
                 cancelSilentRefreshFor(current)
                 pendingSecondChatStartedHomeOpen = false
+                homeCoordinator.clearRetainedHome()
                 sessionInvalidationJob = launch {
                     sessionCoordinator.invalidateAccountBannedSession(error)
                 }
@@ -2615,6 +2610,23 @@ class RealsRootViewModel(
             uiState.collect { current ->
                 if (current.clearsPendingSecondChatStartedHomeOpen()) {
                     pendingSecondChatStartedHomeOpen = false
+                }
+            }
+        }
+    }
+
+    /** A terminal or signed-out state ends every retained Home value (display and queue). */
+    private fun observeRetainedHomeInvalidation() {
+        viewModelScope.launch {
+            uiState.collect { current ->
+                when (current) {
+                    is RealsRootUiState.Login,
+                    is RealsRootUiState.AccountSuspended,
+                    is RealsRootUiState.PermanentBanAppeal,
+                    is RealsRootUiState.AccountDeletionPending,
+                    is RealsRootUiState.AccountDeletionScheduled,
+                    is RealsRootUiState.MissingFirebase -> homeCoordinator.clearRetainedHome()
+                    else -> Unit
                 }
             }
         }
@@ -2710,15 +2722,7 @@ class RealsRootViewModel(
 
     private suspend fun loadHomeForPendingSecondChatStartedOpen(session: ProvisionedSession) {
         if (!consumePendingSecondChatStartedHomeOpen()) return
-        homeCoordinator.loadHomeForReady(
-            ready = RealsRootUiState.Ready(
-                session = session,
-                home = HomeUiState(homeLoading = true),
-            ),
-            publishLoadingState = true,
-            autoNavigateEngagements = false,
-            allowDraftHomeWithoutInteractions = true,
-        )
+        homeCoordinator.returnHome(session)
     }
 
     private fun consumePendingSecondChatStartedHomeOpen(): Boolean {

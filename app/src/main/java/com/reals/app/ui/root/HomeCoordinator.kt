@@ -13,7 +13,9 @@ import com.reals.app.domain.model.HomeState
 import com.reals.app.domain.model.HomeStatus
 import com.reals.app.domain.model.ProfileStatus
 import com.reals.app.domain.model.ProfileSnapshot
+import com.reals.app.domain.model.ProfileOwnerKey
 import com.reals.app.domain.model.ProvisionedSession
+import com.reals.app.domain.model.profileOwnerKey
 import com.reals.app.domain.model.sameProfileOwner
 import com.reals.app.domain.model.SearchLocationInput
 import com.reals.app.domain.model.VisualProfile
@@ -56,6 +58,12 @@ internal class HomeCoordinator(
     private val getVisualProfile: (suspend (String) -> ApiResult<VisualProfile>)? = null,
     /** Live authentication check for a session handed to Home (sign-out or a new login fails it). */
     private val isSessionCurrent: (ProvisionedSession) -> Boolean = { true },
+    /**
+     * The live authentication session id. The retained Home is reused only while it equals
+     * the returning session's id: [isSessionCurrent] is permissive for sessions it never saw.
+     * Null (unknown) never reuses a retained Home.
+     */
+    private val liveAuthenticationSessionId: () -> String? = { null },
 ) {
     private val homeUiMapper = HomeUiMapper()
     private val homeRouter = HomeRouter()
@@ -75,6 +83,23 @@ internal class HomeCoordinator(
     private var admission: QueueAdmission? = null
     private val locallyHiddenPendingChatMatchIds = mutableSetOf<String>()
     private val locallyHiddenVisualMatchIds = mutableSetOf<String>()
+
+    /**
+     * The last confirmed Home of one owner, kept while an engagement screen replaces Ready.
+     * Display-only: it seeds a return (no skeleton) and is never routed from.
+     */
+    private var retainedHome: RetainedHome? = null
+
+    /**
+     * The owner whose queue membership is uncertain (an uncertain queue write, a queue
+     * disagreement, or a queue write in flight when Home was left). Independent of
+     * [retainedHome]: it survives without a displayable Home and is cleared only by a
+     * confirmed queue recovery or an owner invalidation. Nothing is replayed.
+     */
+    private var queueReconcileOwner: ProfileOwnerKey? = null
+
+    /** Queue writes (admission, leave, automatic re-entry) whose outcome is not yet known. */
+    private var queueWritesInFlight = 0
 
     /**
      * Ownership of one foreground Home operation. It may publish only while it is the newest
@@ -348,7 +373,7 @@ internal class HomeCoordinator(
                 ),
             )
             operation.publish(pending)
-            val result = dependencies.enqueueMatchmaking(location)
+            val result = trackQueueWrite { dependencies.enqueueMatchmaking(location) }
             if (!operation.isCurrent()) return
 
             if (attempt.cancelRequested) {
@@ -520,7 +545,7 @@ internal class HomeCoordinator(
         operation: HomeOperation,
         pending: RealsRootUiState.Ready,
     ) {
-        val result = dependencies.leaveQueue()
+        val result = trackQueueWrite { dependencies.leaveQueue() }
         if (!operation.isCurrent()) return
         val base = pending.copy(
             home = pending.home.copy(
@@ -553,19 +578,24 @@ internal class HomeCoordinator(
     private fun recoverQueueAndHome(current: RealsRootUiState.Ready) {
         val operation = beginHomeOperation(current.session)
         scope.launch {
-            val loading = current.copy(
-                // As in refreshHomeState: the error stays until the recovery resolves.
-                home = current.home.copy(homeLoading = true, homeMessage = null),
-            )
-            operation.publish(loading)
-            reconcileQueueAndHome(
+            recoverQueueAndHomeFor(
                 operation = operation,
-                base = loading,
-                error = null,
-                intendedInQueue = null,
-                uncertainWrite = false,
+                // As in refreshHomeState: the error stays until the recovery resolves.
+                loading = current.copy(home = current.home.copy(homeLoading = true, homeMessage = null)),
             )
         }
+    }
+
+    /** [loading] already requires queue reconciliation; its caller notice and surface are kept. */
+    private suspend fun recoverQueueAndHomeFor(operation: HomeOperation, loading: RealsRootUiState.Ready) {
+        operation.publish(loading)
+        reconcileQueueAndHome(
+            operation = operation,
+            base = loading,
+            error = null,
+            intendedInQueue = null,
+            uncertainWrite = false,
+        )
     }
 
     /**
@@ -621,12 +651,15 @@ internal class HomeCoordinator(
         }
 
         val reachedIntent = intendedInQueue != null && snapshot!!.home.matchmaking.inQueue == intendedInQueue
+        val reconcile = if (uncertainWrite && !reachedIntent) HomeReconcileNeed.Queue else HomeReconcileNeed.None
+        // Home and queue agreed for this owner: the confirmed recovery ends the retained requirement.
+        if (reconcile == HomeReconcileNeed.None) clearQueueReconcileFor(operation.session)
         publishHomeSuccess(
             operation = operation,
             ready = base,
             snapshot = snapshot!!,
             autoNavigateEngagements = false,
-            reconcile = if (uncertainWrite && !reachedIntent) HomeReconcileNeed.Queue else HomeReconcileNeed.None,
+            reconcile = reconcile,
             error = error.takeUnless { reachedIntent },
         )
     }
@@ -692,6 +725,21 @@ internal class HomeCoordinator(
         val operation = beginHomeOperation(ready.session)
         // Nothing, not even the loading state, is published for an obsolete authentication.
         if (!operation.isCurrent()) return
+        // A fresh or seeded Ready must not forget an uncertain queue write recorded for this
+        // owner: Home and the queue are read together, never the write replayed.
+        if (ready.home.homeReconcile == HomeReconcileNeed.Queue || isQueueReconcileRequiredFor(ready.session)) {
+            recoverQueueAndHomeFor(
+                operation = operation,
+                loading = ready.copy(
+                    home = ready.home.copy(
+                        homeLoading = true,
+                        homeError = ready.home.homeError.takeIf { retainErrorWhileLoading },
+                        homeReconcile = HomeReconcileNeed.Queue,
+                    ),
+                ),
+            )
+            return
+        }
         loadHomeFor(
             operation = operation,
             ready = ready,
@@ -879,7 +927,7 @@ internal class HomeCoordinator(
         val operation = beginHomeOperation(session)
 
         if (!operation.isCurrent()) return
-        val enqueueResult = dependencies.enqueueMatchmaking(location)
+        val enqueueResult = trackQueueWrite { dependencies.enqueueMatchmaking(location) }
         if (!operation.isCurrent()) return
         when (enqueueResult) {
             is ApiResult.Success -> loadHomeFor(
@@ -951,27 +999,150 @@ internal class HomeCoordinator(
     }
 
     /**
-     * Convenience for non-home features (chat, scheduling, visual review...) to
-     * come back to home after they finish. Loads the home with a status message.
+     * Returns to Home from an engagement screen (chat, scheduling, visual review, partner
+     * profile) or reloads it for a notification or an engagement result. A usable retained
+     * Home of the same live owner is shown at once, with actions and Search disabled
+     * (homeLoading) until the full read confirms it; without one the initial loading state
+     * is kept. The retained Home is display-only: only the confirmed read routes, through
+     * the shared engagement gate. A retained queue requirement routes the return through
+     * queue recovery. [message], [surface] and [autoNavigateEngagements] keep the caller's
+     * intent; [keepLocalMatchmakingBlocker] false drops the retained local Search blocker.
      */
     suspend fun returnHome(
         session: ProvisionedSession,
         message: String? = null,
         surface: HomeSurface = HomeSurface.Overview,
+        autoNavigateEngagements: Boolean = false,
+        keepLocalMatchmakingBlocker: Boolean = true,
     ) {
+        // Leaving a same-owner Ready (for example, a notification opened on Home) retains it first.
+        (uiState.value as? RealsRootUiState.Ready)
+            ?.takeIf { it.session.sameProfileOwner(session) }
+            ?.let(::retainHomeFrom)
         loadHomeForReady(
-            ready = RealsRootUiState.Ready(
+            ready = seededReturnReady(
                 session = session,
                 home = HomeUiState(
                     surface = surface,
                     homeLoading = true,
                     homeMessage = message,
                 ),
+                keepLocalMatchmakingBlocker = keepLocalMatchmakingBlocker,
             ),
             publishLoadingState = true,
-            autoNavigateEngagements = false,
+            autoNavigateEngagements = autoNavigateEngagements,
             allowDraftHomeWithoutInteractions = true,
         )
+    }
+
+    /**
+     * Records the Home group of [ready] for its owner before an engagement replaces it. A
+     * different owner replaces every retained value. A queue requirement (or a queue write
+     * still in flight) is recorded independently of whether a displayable Home exists.
+     */
+    fun retainHomeFrom(ready: RealsRootUiState.Ready) {
+        val owner = ready.session.profileOwnerKey()
+        if (retainedHome?.owner != owner) retainedHome = null
+        if (queueReconcileOwner != null && queueReconcileOwner != owner) queueReconcileOwner = null
+        if (!isSessionCurrent(ready.session)) return
+        if (ready.home.homeReconcile == HomeReconcileNeed.Queue || queueWritesInFlight > 0) {
+            queueReconcileOwner = owner
+        }
+        val home = ready.home
+        val homeState = home.homeState
+        if (homeState == null || home.screenModel == null) return
+        val previous = retainedHome
+        retainedHome = RetainedHome(
+            owner = owner,
+            homeState = homeState,
+            statusVersion = home.homeStatusVersion,
+            refreshBoundary = home.homeRefreshBoundary,
+            homeReadRequired = home.homeReconcile != HomeReconcileNeed.None,
+            matchmakingBlockedReason = home.matchmakingBlockedReason,
+            affinity = when {
+                // A questionnaire write may still change the answers: do not retain them.
+                ready.affinityQuestionnaire.mutation != null -> null
+                ready.affinityHomeSummary.isCompleteFor(owner) -> ready.affinityHomeSummary
+                else -> previous?.affinity
+            },
+        )
+    }
+
+    /** Drops every retained Home value (sign-out, account deletion, restriction, session end). */
+    fun clearRetainedHome() {
+        retainedHome = null
+        queueReconcileOwner = null
+    }
+
+    /** A Ready for [session] seeded with its usable retained Home, or [home] alone. */
+    private fun seededReturnReady(
+        session: ProvisionedSession,
+        home: HomeUiState,
+        keepLocalMatchmakingBlocker: Boolean,
+    ): RealsRootUiState.Ready {
+        val queueRequired = isQueueReconcileRequiredFor(session)
+        val retained = usableRetainedHome(session)
+        if (retained == null) {
+            return RealsRootUiState.Ready(
+                session = session,
+                home = if (queueRequired) home.copy(homeReconcile = HomeReconcileNeed.Queue) else home,
+            )
+        }
+        val blocker = retained.matchmakingBlockedReason.takeIf { keepLocalMatchmakingBlocker }
+        return RealsRootUiState.Ready(
+            session = session,
+            home = home.copy(
+                homeState = retained.homeState,
+                homeStatusVersion = retained.statusVersion,
+                homeRefreshBoundary = retained.refreshBoundary,
+                homeReconcile = when {
+                    queueRequired -> HomeReconcileNeed.Queue
+                    retained.homeReadRequired -> HomeReconcileNeed.Home
+                    else -> HomeReconcileNeed.None
+                },
+                // Rebuilt with the interactions hidden locally while away.
+                screenModel = buildHomeScreenModel(
+                    home = retained.homeState,
+                    localMatchmakingBlockedReason = blocker,
+                ),
+                matchmakingBlockedReason = blocker,
+            ),
+            affinityHomeSummary = retained.affinity ?: AffinityHomeSummaryUiState(),
+        )
+    }
+
+    /** The retained Home, only for the same owner whose authentication is still live. */
+    private fun usableRetainedHome(session: ProvisionedSession): RetainedHome? {
+        val retained = retainedHome ?: return null
+        if (retained.owner != session.profileOwnerKey() || !isLiveOwner(session)) {
+            retainedHome = null
+            return null
+        }
+        return retained
+    }
+
+    private fun isQueueReconcileRequiredFor(session: ProvisionedSession): Boolean {
+        val owner = queueReconcileOwner ?: return false
+        if (owner == session.profileOwnerKey()) return true
+        // Another authentication or profile owns Home now: the old requirement cannot apply.
+        if (isLiveOwner(session)) queueReconcileOwner = null
+        return false
+    }
+
+    private fun clearQueueReconcileFor(session: ProvisionedSession) {
+        if (queueReconcileOwner == session.profileOwnerKey()) queueReconcileOwner = null
+    }
+
+    private fun isLiveOwner(session: ProvisionedSession): Boolean =
+        isSessionCurrent(session) && liveAuthenticationSessionId() == session.authenticationSessionId
+
+    private suspend fun <T> trackQueueWrite(write: suspend () -> T): T {
+        queueWritesInFlight += 1
+        try {
+            return write()
+        } finally {
+            queueWritesInFlight -= 1
+        }
     }
 
     /** Snapshot of the locally-hidden interactions, used by the mapper and routing. */
@@ -1108,7 +1279,12 @@ internal class HomeCoordinator(
             operation?.canEnterEngagementAutomatically() != false
         fun stayHome() {
             if (operation != null) operation.publish(ready) else uiState.value = ready
-            (uiState.value as? RealsRootUiState.Ready)?.let(::syncPendingVisualReviewPhotoPrefetch)
+            (uiState.value as? RealsRootUiState.Ready)?.let { installed ->
+                // Every confirmed install refreshes the retained Home, so a return from a
+                // screen not entered from Home never shows an older confirmed Home.
+                retainHomeFrom(installed)
+                syncPendingVisualReviewPhotoPrefetch(installed)
+            }
         }
         val home = ready.homeState ?: run {
             stayHome()
@@ -1138,6 +1314,7 @@ internal class HomeCoordinator(
             HomeRoute.StayHome -> stayHome()
             is HomeRoute.OpenFirstChat -> {
                 cancelPendingVisualReviewPhotoPrefetch()
+                retainBeforeLeaving(ready)
                 onOpenFirstChat(
                     ready.session,
                     route.matchId,
@@ -1146,6 +1323,7 @@ internal class HomeCoordinator(
             }
             is HomeRoute.OpenSecondChat -> {
                 cancelPendingVisualReviewPhotoPrefetch()
+                retainBeforeLeaving(ready)
                 onOpenSecondChat(
                     ready.session,
                     route.connectionId,
@@ -1154,6 +1332,24 @@ internal class HomeCoordinator(
                 )
             }
         }
+    }
+
+    /**
+     * A confirmed read leaves Home for an engagement without publishing [ready]: retain it,
+     * with the questionnaire-owned affinity state of the latest same-owner Ready.
+     */
+    private fun retainBeforeLeaving(ready: RealsRootUiState.Ready) {
+        val latest = (uiState.value as? RealsRootUiState.Ready)?.takeIf { it.session.sameProfileOwner(ready.session) }
+        retainHomeFrom(
+            if (latest == null) {
+                ready
+            } else {
+                ready.copy(
+                    affinityHomeSummary = latest.affinityHomeSummary,
+                    affinityQuestionnaire = latest.affinityQuestionnaire,
+                )
+            },
+        )
     }
 
     private fun syncPendingVisualReviewPhotoPrefetch(ready: RealsRootUiState.Ready) {
@@ -1208,6 +1404,25 @@ internal class HomeCoordinator(
     private fun ApiError.isNormalMatchmakingAvailabilityError(): Boolean =
         isVisualAdvancementLimitError() || isActiveInteractionLimitError()
 }
+
+/**
+ * The Home group retained for one owner across engagement screens: Home data with its
+ * version and boundary (one atomic value), whether a full read was still required, the
+ * local Search blocker and a complete affinity summary. Messages, errors, search phase,
+ * loading flags and management, account or notification sub-states are not retained.
+ */
+private data class RetainedHome(
+    val owner: ProfileOwnerKey,
+    val homeState: HomeState,
+    val statusVersion: Long?,
+    val refreshBoundary: String?,
+    val homeReadRequired: Boolean,
+    val matchmakingBlockedReason: ApiError?,
+    val affinity: AffinityHomeSummaryUiState?,
+)
+
+private fun AffinityHomeSummaryUiState.isCompleteFor(owner: ProfileOwnerKey): Boolean =
+    owner.profileId != null && profileId == owner.profileId && catalog != null && !loading
 
 /** Queue and Home samples disagreed on membership (for example, concurrent matching). */
 internal val HomeQueueDisagreement = ApiError.Unexpected("Queue and Home disagree on membership.")
