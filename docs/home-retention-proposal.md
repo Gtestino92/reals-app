@@ -41,11 +41,19 @@ every confirmed install (`readyWithHomeSuccess`).
   account/notification/profile sub-states. The screen model is rebuilt with the current locally hidden sets so a
   first chat or visual review hidden while away does not reappear.
 - **Return.** `returnHome` installs the retained Home with `homeLoading = true` (Search, silent polling and
-  management stay blocked by the existing gates) and runs the normal full read (Web parity). `Queue` reconciliation is
-  preserved and routes the return through `recoverQueueAndHome`. Status-first reuse stays limited to today's
-  profile-management rule. Profile-status routing still runs only after a confirmed read.
-- **Routing.** The retained model never routes: the return read already passes `autoNavigateEngagements = false`, and
-  the R1b/R2b gate blocks automatic entry while reconciliation remains. A pending first chat stays visible on Home.
+  management stay blocked by the existing gates) and runs the normal full read (Web parity). Status-first reuse stays
+  limited to today's profile-management rule. Profile-status routing still runs only after a confirmed read.
+- **Queue reconciliation is kept independently of the display snapshot.** A per-owner "queue reconciliation required"
+  marker is recorded whenever a `Ready` with `HomeReconcileNeed.Queue` is replaced, even when no displayable Home
+  exists (for example after a failed first load), and is cleared only by a confirmed queue recovery or an owner
+  change. `returnHome` consults the marker first and routes the return through `recoverQueueAndHome`; a missing,
+  invalid or evicted display snapshot never drops the queue requirement.
+- **Routing.** `autoNavigateEngagements = false` is not sufficient: `HomeRouter.resolve` opens a pending first chat
+  regardless of it. The retained snapshot is display-only and must never be passed to `routeFromHomeScreenModel` or
+  any other routing path; only the confirmed return read may route, through the shared engagement gate (no automatic
+  entry while Home or Queue reconciliation remains, after navigation or with a pending cancellation). Whether a
+  confirmed return read may still open a pending first chat (Android does today; Web does not during a return read)
+  is a product decision to settle before implementation.
 - **Lifetime and invalidation.** Cleared on sign-out, terminal authentication failure, account deletion, ban or
   suspension, session replacement and owner change; replaced by every confirmed install; marked `Home` reconcile by a
   failed read (as today). No TTL: every return revalidates. Process death loses it (acceptable: cold start reads).
@@ -85,7 +93,10 @@ stays inside `HomeCoordinator` ownership rules that already exist.
 - Return shows the retained Home with `homeLoading` and the snapshot then replaces it; per-path request counts
   (snapshot 1, affinity 0).
 - A failed return read keeps the retained Home and requires `Home` reconciliation.
-- `Queue` reconciliation survives a chat round trip and the return runs queue recovery.
+- `Queue` reconciliation survives a chat round trip and the return runs queue recovery, also when no display snapshot
+  was retained.
+- The retained snapshot with a pending first chat installs without routing (no `onOpenFirstChat`), whatever
+  `autoNavigateEngagements` is.
 - A first chat or visual review hidden locally while away is not shown or entered from the retained model; no
   engagement routing from it.
 - Owner change, sign-out or re-login while away drops the retained Home; a late return read after another navigation

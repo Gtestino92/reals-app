@@ -61,13 +61,20 @@ clickable links and YouTube, hold-to-record, Google Calendar.
 
 ## Runtime request changes on this branch
 
-| Flow | Before | After | Evidence |
+**Measured** rows count requests recorded by `FakeRealsApi` (or the fake loader) in deterministic unit tests.
+**Estimated** rows are derived from loop intervals and the reads each tick dispatches; they were not measured on a
+device or against a backend.
+
+| Flow | Before | After | Basis |
 | --- | --- | --- | --- |
-| Pending surface, repeated Home installs | up to N visual-profile GETs (N ≤ 6) per install | N per Pending visit; retried only after a failure | `PendingVisualReviewPhotoPrefetcherTest` |
-| Closing a chat during a silent refresh | up to 3 more sequential GETs, result discarded | 0 | `RealsRootViewModelPollingGuardTest` |
-| Home near a second chat | regular 5 s poll plus availability clock poll (about 24 status GETs/min) | about 12/min plus one read at each availability boundary | `HomeRulesTest` |
-| App in background on Home, search, scheduling or chat | polling continued (INFERRED: chat up to about 120 GETs/min) | no polling; one read on return | compile only, device QA required |
-| Manual scheduling read during a failed manual block | read erased the block error | error kept (no request change) | `RealsRootViewModelPollingGuardTest` |
+| Pending surface, repeated Home installs with the same visual reviews | one visual-profile GET per review on every install (2 reviews, 2 syncs: 4) | one per review per Pending visit (2 reviews, 2 syncs: 2); retried after a failed read or image | Measured: `PendingVisualReviewPhotoPrefetcherTest` |
+| Closing a first chat during a silent refresh | the remaining sequential chat reads still sent, result discarded | 0 chat reads after close | Measured: `RealsRootViewModelPollingGuardTest` (first chat; second chat uses the same change, not separately tested) |
+| Home near a second chat | regular 5 s poll plus the availability clock poll: about 24 silent polls/min | about 12/min plus one at each availability boundary | Estimated from intervals; the tick planner (when it polls) is unit-tested in `HomeRulesTest` |
+| App in background on Home, search, scheduling or chats | periodic polling continued (about 12 Home polls/min; chats every 2 s, each dispatching several reads) | no periodic dispatch while stopped; one read on return (chats: existing ON_RESUME refresh) | Estimated from intervals; dispatch suppression, return read and rapid transitions are unit-tested on the shared helper (`ForegroundPollingTest`); real background behavior needs device QA |
+| Manual scheduling read during a failed manual block | read erased the block error | error kept | No request change; `RealsRootViewModelPollingGuardTest` |
+
+Each silent Home poll sends one status GET and a snapshot GET only when the status requires it, so poll counts are an
+upper bound on snapshot reads, not a measurement of them.
 
 Examined and kept: scheduling read after a mutation (the mutation response is only an acknowledgment), photo reads on
 profile-management open (moderation freshness), countries re-read after Home rebuilds (Web reads more), legal
