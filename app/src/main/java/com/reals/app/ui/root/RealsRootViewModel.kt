@@ -318,6 +318,8 @@ class RealsRootViewModel(
         newPassword: String,
     ) = sessionCoordinator.changePassword(currentPassword, newPassword)
 
+    fun clearChangePasswordFeedback() = sessionCoordinator.clearChangePasswordFeedback()
+
     fun openNotificationPreferences() {
         val current = _uiState.value as? RealsRootUiState.Ready ?: return
         if (current.session.profileSnapshot !is ProfileSnapshot.Found || !current.shouldRenderHomeSurface()) return

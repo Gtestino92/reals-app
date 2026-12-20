@@ -12,6 +12,12 @@ import org.junit.Test
 
 class UiLabelsTest {
     @Test
+    fun `account deletion uses one scheduling label on every surface`() {
+        assertEquals("Eliminar cuenta", accountDeletionButtonLabel(loading = false))
+        assertEquals("Programando eliminación...", accountDeletionButtonLabel(loading = true))
+    }
+
+    @Test
     fun `labels cover known and unknown profile status`() {
         assertEquals("Activo", ProfileStatus.Active.userLabel())
         assertEquals("Borrador", ProfileStatus.Draft.userLabel())

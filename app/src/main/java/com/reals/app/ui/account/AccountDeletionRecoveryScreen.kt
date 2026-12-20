@@ -41,6 +41,7 @@ fun AccountDeletionRecoveryScreen(
 ) {
     var confirmingFinalization by rememberSaveable { mutableStateOf(false) }
     val busy = accountDeletionRecoveryActionsBusy(reactivating, finalizingDeletion)
+    val writesBlocked = accountDeletionRecoveryWritesBlocked(reactivating, finalizingDeletion, error)
 
     if (confirmingFinalization) {
         AlertDialog(
@@ -116,7 +117,7 @@ fun AccountDeletionRecoveryScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Button(
-                enabled = !busy,
+                enabled = !writesBlocked,
                 onClick = onReactivate,
             ) {
                 Text(if (reactivating) "Reactivando..." else "Reactivar cuenta")
@@ -129,7 +130,7 @@ fun AccountDeletionRecoveryScreen(
             }
         }
         OutlinedButton(
-            enabled = !busy,
+            enabled = !writesBlocked,
             onClick = { confirmingFinalization = true },
             modifier = Modifier.padding(top = 12.dp),
         ) {
@@ -142,6 +143,14 @@ internal fun accountDeletionRecoveryActionsBusy(
     reactivating: Boolean,
     finalizingDeletion: Boolean,
 ): Boolean = reactivating || finalizingDeletion
+
+/** After a finalized-deletion response only "Mantener eliminación" (leaving) remains useful. */
+internal fun accountDeletionRecoveryWritesBlocked(
+    reactivating: Boolean,
+    finalizingDeletion: Boolean,
+    error: ApiError?,
+): Boolean = accountDeletionRecoveryActionsBusy(reactivating, finalizingDeletion) ||
+    error?.isAccountDeletionFinalized() == true
 
 internal fun permanentDeletionButtonText(finalizingDeletion: Boolean): String =
     if (finalizingDeletion) "Eliminando definitivamente..." else "Eliminar definitivamente ahora"

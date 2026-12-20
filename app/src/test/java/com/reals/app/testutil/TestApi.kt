@@ -175,6 +175,7 @@ class FakeRealsApi : RealsApi {
 
     var beforeGetHomeResponse: suspend () -> Unit = {}
     var beforeGetHomeStatusResponse: suspend () -> Unit = {}
+    var beforeFinalizeMyDeletionResponse: suspend () -> Unit = {}
     var beforeGetNotificationPreferencesResponse: suspend () -> Unit = {}
     var beforeUpdateNotificationPreferencesResponse: suspend () -> Unit = {}
     var beforeGetMatchResponse: suspend () -> Unit = {}
@@ -467,7 +468,7 @@ class FakeRealsApi : RealsApi {
         record("reactivateMe", authorization) { userResponse }
 
     override suspend fun finalizeMyDeletion(authorization: String): Response<UserResponseDto> =
-        record("finalizeMyDeletion", authorization) { finalizeMyDeletionResponse }
+        record("finalizeMyDeletion", authorization, beforeResponse = beforeFinalizeMyDeletionResponse) { finalizeMyDeletionResponse }
 
     override suspend fun markCurrentFirebaseEmailVerifiedForLocalDevelopment(
         authorization: String,

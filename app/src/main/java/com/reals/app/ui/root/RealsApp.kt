@@ -393,6 +393,7 @@ fun RealsApp(
                             onNotificationPreferenceChange = viewModel::updateNotificationPreference,
                             onSignOut = viewModel::signOut,
                             onChangePassword = viewModel::changePassword,
+                            onOpenChangePassword = viewModel::clearChangePasswordFeedback,
                             onDeleteAccount = viewModel::deleteAccount,
                             onSupportReals = { openCafecitoSupport(context) },
                         )

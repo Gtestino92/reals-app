@@ -34,6 +34,7 @@ import com.reals.app.core.network.ErrorContext
 import com.reals.app.core.network.toUserMessage
 import com.reals.app.domain.model.LegalDocumentAction
 import com.reals.app.domain.model.LegalDocumentType
+import com.reals.app.ui.common.accountDeletionButtonLabel
 import com.reals.app.ui.root.LegalRequirementUiItem
 
 @Composable
@@ -152,7 +153,7 @@ fun LegalRequirementsScreen(
                 enabled = !transitionBlocked,
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (accountDeleteLoading) "Eliminando..." else "Eliminar cuenta")
+                Text(accountDeletionButtonLabel(accountDeleteLoading))
             }
         }
     }

@@ -124,6 +124,7 @@ fun MatchmakingHomeScreen(
     onChangePassword: (currentPassword: String, newPassword: String) -> Unit,
     onDeleteAccount: () -> Unit,
     onSupportReals: () -> Unit,
+    onOpenChangePassword: () -> Unit = {},
     /** The retained Home is unconfirmed: Search and its location preparation wait for reconciliation. */
     homeReconcileRequired: Boolean = false,
 ) {
@@ -392,6 +393,7 @@ fun MatchmakingHomeScreen(
             onChangePassword = onChangePassword,
             onDeleteAccount = onDeleteAccount,
             onSupportReals = onSupportReals,
+            onOpenChangePassword = onOpenChangePassword,
             homeSurface = homeSurface,
             onOpenPendingSurface = { onHomeSurfaceChange(HomeSurface.Pending) },
             onBackHome = { onHomeSurfaceChange(HomeSurface.Overview) },
@@ -467,6 +469,7 @@ private fun MatchmakingIdleScreen(
     onChangePassword: (currentPassword: String, newPassword: String) -> Unit,
     onDeleteAccount: () -> Unit,
     onSupportReals: () -> Unit,
+    onOpenChangePassword: () -> Unit,
     homeSurface: HomeSurface,
     onOpenPendingSurface: () -> Unit,
     onBackHome: () -> Unit,
@@ -738,6 +741,7 @@ private fun MatchmakingIdleScreen(
             onSignOut = onSignOut,
             onOpenNotifications = onOpenNotifications,
             onChangePassword = onChangePassword,
+            onOpenChangePassword = onOpenChangePassword,
             onDeleteAccount = onDeleteAccount,
             onSupportReals = onSupportReals,
         )
