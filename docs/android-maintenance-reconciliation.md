@@ -104,9 +104,9 @@ Evidence labels as above.
 
 | Component | Status |
 | --- | --- |
-| A. Home retention (Option A) | Implemented; see [as built](home-retention-proposal.md#as-built-android-home-retention-01). The retained Home is display-only, owner- and live-authentication-bound, shown with actions disabled until a confirmed snapshot read, and never routed from. The queue requirement is kept per owner independently of it. |
+| A. Home retention (Option A) | Implemented; see [as built](home-retention-proposal.md#as-built-android-home-retention-01). The retained Home is display-only, owner- and live-authentication-bound, shown with actions disabled until a confirmed snapshot read, and never routed from. The queue requirement is kept per owner independently of it. Review corrections H1–H3 below. |
 | B. Home reconciliation paths | Ordinary returns, external-notification returns, `SECOND_CHAT_STARTED` (on Home, from engagements and pending after legal or session load), first chat and visual approval `ReloadHome` all go through `returnHome`, keeping caller message, surface and auto-entry intent. Mutation priority, operation generations, foreground polling gates, FCM handling, domain expiry and the status-first management return are unchanged. |
-| C. Second Chat entry cutoff | Implemented (CONFIRMED against backend `cf91fad` `docs/commons/api.md`): unjoined (`PENDING`, `NO_SHOW`) participants lose entry at `entryClosesAt`, equality included; joined participants keep the conversation; read-only history is unaffected; missing, unknown or malformed data keeps the absolute-expiry behavior. Home clock: device clock, as for `availableAt` and `expiresAt`. |
+| C. Second Chat entry cutoff | Implemented (CONFIRMED against backend `cf91fad` `docs/commons/api.md`): unjoined (`PENDING`, `NO_SHOW`) participants lose entry when `serverTime >= entryClosesAt`, equality included; joined participants keep the conversation; read-only history is unaffected. Since review H4 the comparison uses the backend clock of the Home snapshot that produced the card (`statusBefore.serverTime`, stamped with the monotonic receipt time and carried with the Home data, including the retained Home), advanced by elapsed realtime; device wall-clock changes do not affect it. For an unjoined participant, a missing or malformed cutoff or clock never authorizes entry (the card stays visible with entry disabled); a missing or unknown attendance keeps the absolute-expiry behavior. `availableAt`, `expiresAt` and read-only windows still use the device clock (no broader clock change). |
 | D1. Production photo-minimum copy | Audited, no defect: no hardcoded minimum; the maximum shown (9) matches backend. |
 | D2. Filtered blocked-pair pagination | Audited, no defect (INFERRED from code and contract; not executed against a backend). |
 | D3. Manual login loading and action state | Audited, no localized defect: every login action is disabled while a sign-in, sign-up, Google or reset request is busy (coordinator guard and UI), and the primary button shows progress. Keeping the form instead of the full-screen loader during backend bootstrap changes the session state machine; deferred (task 6). |
@@ -121,12 +121,37 @@ Evidence labels as above.
 | Notification or retry during a return read | 2 snapshot GETs, older result discarded | unchanged (both reads necessary) | Measured: `HomeRetentionTest` |
 | Silent poll during a return read | 0 | unchanged | Measured: `HomeRetentionTest` |
 
-Polling intervals and normal-path requests are unchanged; no request was added outside queue reconciliation.
+| Return while a queue write of the owner is outstanding (review H1) | 1 snapshot GET; the write's result discarded and membership settled on pre-write reads | 1 snapshot + 1 queue GET, kept unsettled (retry shown); when the write ends (unless definitely rejected) 1 snapshot + 1 queue GET recover it | Measured: `HomeRetentionTest` (race path only) |
+| A queue write ends during the recovery reads | n/a | 2 snapshot + 2 queue GETs (one bounded follow-up sample) | Measured: `HomeRetentionTest` |
+| Late definite rejection of a superseded write | n/a | 0 extra; the explicit retry reads 1 snapshot + 1 queue | Measured: `HomeRetentionTest` |
+| Notification refresh on Home while an admission is outstanding | 1 snapshot GET; admission result discarded | 1 snapshot + 1 queue GET, then recovery when the POST ends | Measured: `HomeRetentionTest` |
+| Old owner's write ending after a same-UID replacement | n/a | 0 extra for the new owner | Measured: `HomeRetentionTest` |
 
-Remaining limitations: the retained Home can show a stale partner name or card during the read window (as on Web);
-process death loses it (cold start reads); the Home entry cutoff uses the device clock, so a skewed clock can show the
-card as open or expired up to the skew (the backend and the chat screen remain authoritative, and the 5 s Home poll
-corrects it); a stale cutoff does not add a boundary read. Physical QA was not performed.
+Polling intervals and normal-path requests are unchanged; requests were added only on queue-write race paths. The
+entry cutoff clock adds no request (it reuses the snapshot's `statusBefore.serverTime`).
+
+### Review corrections (H1–H4, independent review of `389a897`)
+
+- **H1 queue writes.** Uncertainty is cleared only by a sample that follows every write of the owner, with no write
+  started or ended during it; superseded writes record their own uncertainty when they end. See
+  [as built](home-retention-proposal.md#as-built-android-home-retention-01).
+- **H2 live authentication.** Return, capture, retained-queue recovery and superseded-write recovery check the live
+  authentication session id directly; an obsolete invocation publishes nothing and leaves the live owner's retained
+  state alone.
+- **H3 display-only Home.** Home-origin engagement actions are disabled in the UI and ignored by their handlers until a
+  confirmed read, including after failed or unsettled reads; retry, navigation, notifications and confirmed routing
+  are unchanged.
+- **H4 entry cutoff clock.** Backend snapshot clock plus monotonic elapsed time (row C).
+- **Test fixtures.** The shared root ViewModel test auth fake now reports the `TestDomain` session as the live
+  authentication (as after a real load); before, it reported an unrelated id that the new direct check correctly
+  treats as obsolete.
+
+Remaining limitations: the retained Home can show a stale partner name or card during the read window (as on Web),
+with engagement actions disabled; process death loses it (cold start reads); the entry-cutoff clock is the snapshot's
+backend time plus elapsed realtime, so it is as old as the last confirmed read plus local elapsed time (it is not
+resynchronized by status polls, and a device reboot cannot occur without process death); an unjoined card with a
+missing cutoff shows entry disabled until a Home with a cutoff arrives; Compose-level enabling of the cards is covered
+by code review, not by UI tests (handlers are unit-tested). Physical QA was not performed.
 
 ## Next maintenance tasks
 
