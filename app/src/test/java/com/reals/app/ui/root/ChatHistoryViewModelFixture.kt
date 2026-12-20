@@ -1,6 +1,11 @@
 package com.reals.app.ui.root
 
 import com.reals.app.core.network.ApiError
+import com.reals.app.core.network.ApiResult
+import com.reals.app.data.repository.ChatRepository
+import com.reals.app.domain.usecase.GetChatMessagesUseCase
+import com.reals.app.testutil.FakeAuthTokenProvider
+import com.reals.app.testutil.testApiExecutor
 import com.reals.app.data.mapper.toDomain
 import com.reals.app.domain.model.ChatMessage
 import com.reals.app.testutil.FakeRealsApi
@@ -107,4 +112,29 @@ abstract class ChatHistoryViewModelFixture {
 
     protected fun chatMessagesPayload(messages: List<com.reals.app.data.dto.ChatMessageResponseDto>): Response<JsonElement> =
         Response.success(testJson.encodeToJsonElement(messages))
+
+    /**
+     * Installs one full participant history read (production [ChatHistoryOwner] and repository path, current
+     * `api.chatMessagesResponse` and headers) into the displayed chat. Audio renewal no longer reads history, so
+     * tests that need loaded rows use this instead.
+     */
+    protected suspend fun RealsRootViewModel.loadHistory(api: FakeRealsApi) {
+        val state = uiState.value
+        val owner = checkNotNull(state.chatHistoryOwner)
+        val chatId = when (state) {
+            is RealsRootUiState.FirstChat -> checkNotNull(state.chat).id
+            is RealsRootUiState.SecondChat -> checkNotNull(state.chat).id
+            else -> error("No chat history owner")
+        }
+        val repository = ChatRepository(api, testJson, FakeAuthTokenProvider(), testApiExecutor(), Dispatchers.Unconfined)
+        val result = owner.read(GetChatMessagesUseCase(repository), {}, {}, TestDomain.session().user.id, chatId)
+        val rows = (result as? ApiResult.Success)?.value.orEmpty()
+        setState(
+            when (state) {
+                is RealsRootUiState.FirstChat -> state.copy(messages = state.messages.appendUnique(rows))
+                is RealsRootUiState.SecondChat -> state.copy(messages = state.messages.appendUnique(rows))
+                else -> state
+            }.protectChatHistory(state)
+        )
+    }
 }

@@ -239,7 +239,12 @@ fun ChatScreen(
         audioInteractionBusy = false,
     )
     val decisionOnlyForCurrentUser = chat?.isFirstChatDecisionOnlyForCurrentUser() == true
-    val canSendMessages = firstChatPolicy.canSendMessages
+    // Joined and active, but a due terminal outcome (elapsed claim or inactivity deadline) is not persisted yet:
+    // keep the composer and draft, pause writes and keep polling until the backend reports the outcome (B1).
+    val secondChatWritesPaused = chat?.chatType == ChatType.SecondChat &&
+        secondChatTiming?.genuinelyActive == true &&
+        !secondChatTiming.writable
+    val canSendMessages = firstChatPolicy.canSendMessages && !secondChatWritesPaused
     val audioPolicy = effectiveChatAudioPolicy(chat, secondChatLifecycle)
     val audioSession = rememberChatAudioSessionState(
         inputs = ChatAudioSessionInputs(
@@ -250,7 +255,7 @@ fun ChatScreen(
             canSendMessages = canSendMessages,
             sendingMessage = sendingMessage,
             messageComposerLoading = loadingChatAction,
-            messageComposerPausedCopy = null,
+            messageComposerPausedCopy = if (secondChatWritesPaused) SECOND_CHAT_WRITES_PAUSED_COPY else null,
             audioActionLoading = loadingChatAction || guidanceActionLoading,
             textDraft = draft,
             uploadState = audioUpload,
@@ -329,7 +334,7 @@ fun ChatScreen(
         !loadingChatAction &&
             when (chat?.chatType) {
                 ChatType.FirstChat -> firstChatPolicy.canSendMessages
-                ChatType.SecondChat -> canChat && secondChatTiming?.genuinelyActive == true
+                ChatType.SecondChat -> canChat && secondChatTiming?.writable == true
                 is ChatType.Unknown,
                 null -> false
             }
@@ -394,7 +399,7 @@ fun ChatScreen(
         canSendMessages = canSendMessages,
         audioInteractionBusy = audioSession.interactionBusy,
     )
-    val showMessageComposer = composerPresentationPolicy.visible
+    val showMessageComposer = composerPresentationPolicy.visible || (secondChatWritesPaused && canChat)
     val bottomContentPadding = if (showMessageComposer) {
         bottomBarHeight.takeIf { it > 0.dp } ?: 132.dp
     } else {
@@ -600,6 +605,7 @@ fun ChatScreen(
             )
             SecondChatAbsoluteExpiryWarning(
                 visible = secondChatTiming?.showAbsoluteExpiryWarning == true,
+                remainingMillis = secondChatTiming?.remainingMillis,
             )
             SecondChatLifecyclePanel(
                 lifecycle = secondChatLifecycle,
@@ -668,7 +674,8 @@ fun ChatScreen(
                 onReplyToMessage = { message ->
                     message.toReplyDraftOrNull(currentUserId)?.let { replyDraft = it }
                 },
-                canRetryFailedTextMessages = firstChatPolicy.canRetryFailedTextMessages,
+                canRetryFailedTextMessages = firstChatPolicy.canRetryFailedTextMessages &&
+                    (chat?.chatType != ChatType.SecondChat || secondChatTiming?.writable == true),
                 playbackState = audioSession.playbackState,
                 onPlayAudio = audioSession::playRemoteMessage,
                 onPauseAudio = audioSession::pauseAudio,

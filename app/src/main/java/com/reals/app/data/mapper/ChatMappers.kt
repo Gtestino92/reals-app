@@ -12,6 +12,7 @@ import com.reals.app.data.dto.FirstChatGuidanceQuestionResponseDto
 import com.reals.app.data.dto.FirstChatGuidanceResponseDto
 import com.reals.app.data.dto.SecondChatAttendanceResponseDto
 import com.reals.app.data.dto.SecondChatResolutionRequestResponseDto
+import com.reals.app.data.dto.SecondChatStatusChatMetadataResponseDto
 import com.reals.app.domain.model.Chat
 import com.reals.app.domain.model.ChatAudio
 import com.reals.app.domain.model.ChatAudioPolicy
@@ -34,6 +35,7 @@ import com.reals.app.domain.model.FirstChatGuidance
 import com.reals.app.domain.model.FirstChatGuidanceProgressionAction
 import com.reals.app.domain.model.FirstChatGuidanceQuestion
 import com.reals.app.domain.model.SecondChatAttendanceStatus
+import com.reals.app.domain.model.SecondChatChatMetadata
 import com.reals.app.domain.model.SecondChatEndedReason
 import com.reals.app.domain.model.SecondChatResolutionRequest
 import com.reals.app.domain.model.SecondChatResolutionRequestStatus
@@ -103,6 +105,19 @@ fun SecondChatAttendanceResponseDto.toDomain(): SecondChatStatus = SecondChatSta
     lastMessageAt = lastMessageAt,
     lastMessageSenderId = lastMessageSenderId,
     audioPolicy = audioPolicy?.toDomain(),
+    chatMetadata = chatMetadata?.toDomain(),
+)
+
+fun SecondChatStatusChatMetadataResponseDto.toDomain(): SecondChatChatMetadata = SecondChatChatMetadata(
+    id = id,
+    matchId = matchId,
+    connectionId = connectionId,
+    chatType = ChatType.fromBackend(chatType),
+    status = ChatStatus.fromBackend(status),
+    timeoutAt = timeoutAt,
+    expiresAt = expiresAt ?: timeoutAt,
+    endedAt = endedAt,
+    readOnlyUntil = readOnlyUntil,
 )
 
 fun SecondChatResolutionRequestResponseDto.toDomain(): SecondChatResolutionRequest =

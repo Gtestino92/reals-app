@@ -35,10 +35,6 @@
 
 ### Remaining defects (candidates, not fixed)
 
-- **Second chat expired mutual-completion request.** `SecondChatCoordinator.hasPendingCompletionOrInactivityRequest`
-  checks only `status == PENDING`, without `expiresAt` against the status `serverTime`; the contract
-  (`docs/commons/api.md`) says expired pending requests stop blocking. CONFIRMED in code; user impact INFERRED,
-  depends on whether the backend still returns an expired request as `PENDING` with permissive `can*` flags.
 - **Home second chat entry cutoff.** The Home card uses absolute expiry only; `entryClosesAt` is mapped but unused on
   Home, so "Entrar" may be offered to a participant who has not joined after the entry cutoff (backend rejects).
   INFERRED; the chat screen itself honors the cutoff.
@@ -81,19 +77,40 @@ profile-management open (moderation freshness), countries re-read after Home reb
 document reads (only when unsatisfied), push-token PUT per session load (idempotent repair). Chat cadence (2 s on
 Android vs 5 s and 2.5 s on Web) is a product decision.
 
+## ANDROID-CHAT-PARITY-01 (`fix/android-chat-runtime-parity`)
+
+Based on `development` at `cd9e0f0`; backend reference `cf91fad`, Web reference `5ffc110`.
+
+| Component | Status |
+| --- | --- |
+| A. Second Chat lifecycle (B1) | Implemented: an expired `PENDING` mutual-completion request no longer blocks; writes (sends, reactions, failed-text retries) pause on due claims and inactivity (review C1). First Chat ordinary exit and Home after termination verified, unchanged. |
+| B. Second Chat read efficiency | Implemented: validated status `chatMetadata` replaces the chat-detail read; one bounded detail read otherwise. Intervals unchanged. |
+| C. Targeted audio URL renewal | Implemented, with generation-bound publication (review C2) and a receipt-based `429` embargo (review C3); see [security.md](security.md#participant-chat-audio). |
+| D. UX parity | Implemented: server-authoritative remaining-audio notice (singular and plural; zero keeps the limit copy) and a final-ten-minute countdown. Refresh stability of header, composer, draft, scroll, selection and error, plus IME and landscape, inspected in code with no confirmed gap; device QA outstanding. |
+
+| Flow | Before | After | Basis |
+| --- | --- | --- | --- |
+| Second Chat silent poll, joined and active | 3 GETs (status, chat detail, messages) | 2 GETs (status, messages) | Measured: `SecondChatCoordinatorTest` |
+| Second Chat text send | send + status + chat detail + messages (4) | send + status + messages (3) | Measured: `SecondChatCoordinatorTest` |
+| Second Chat audio send | same detail read after the post-send status | same change | INFERRED: same code path, not separately measured |
+| Status without valid metadata (absent, inconsistent, entry, mutation responses) | one chat-detail GET | one chat-detail GET | Measured: `SecondChatCoordinatorTest` |
+| Foreground Second Chat at the 2 s cadence | about 90 GETs/min | about 60 GETs/min | Estimated from the measured poll and the interval |
+| Audio playback recovery | one full history GET (payload grows with history) | one audio-URL GET, no history read | Measured: `ChatHistoryOwnerAudioRenewalTest`, `RealsRootViewModelMediaAccessTest` |
+| Concurrent recovery of one audio | one full history GET per caller | one shared audio-URL GET | Measured: `ChatHistoryOwnerAudioRenewalTest` |
+| Recovery storm (many audios) | unbounded | at most 6 per rolling 60 s; none until `Retry-After` after `429`, counted from receipt | Measured: `ChatHistoryOwnerAudioRenewalTest` |
+
 ## Next maintenance tasks
 
 | # | Task | Dependencies | Estimate |
 | --- | --- | --- | --- |
-| 1 | Confirm the backend payload for an expired mutual-completion request; if confirmed, ignore expired requests using `expiresAt` vs status `serverTime`, keeping `can*` flags authoritative. | none | S |
-| 2 | Honor `entryClosesAt` on the Home second chat card for participants who have not joined (verify the Home clock source first). | none | S |
-| 3 | Implement Home retention Option A (no skeleton, queue reconciliation preserved, no affinity re-reads). | owner approval; runtime-parity branch merged | M |
-| 4 | Silent Home reconciliation for automatic and notification triggers, reusing the retained Home. | task 3 | M |
-| 5 | Notification preferences retained per owner (advisory cache, revalidate on open, late saves after close). | owner approval | M |
-| 6 | Close the UNVERIFIED contract audits: first chat terminal precedence, production photo-minimum copy, filtered blocked-pair pagination. Findings first. | none | M (S each) |
-| 7 | Keep the login form busy during manual sign-in; restoration keeps its loader. | runtime-parity session binding | S–M |
-| 8 | Device QA pass for this branch and the runtime-parity branch (list in the delivery report). | device access | S |
+| 1 | Honor `entryClosesAt` on the Home second chat card for participants who have not joined (verify the Home clock source first). | none | S |
+| 2 | Implement Home retention Option A (no skeleton, queue reconciliation preserved, no affinity re-reads). | owner approval; runtime-parity branch merged | M |
+| 3 | Silent Home reconciliation for automatic and notification triggers, reusing the retained Home. | task 2 | M |
+| 4 | Notification preferences retained per owner (advisory cache, revalidate on open, late saves after close). | owner approval | M |
+| 5 | Close the UNVERIFIED contract audits: production photo-minimum copy, filtered blocked-pair pagination (first chat terminal precedence was verified in ANDROID-CHAT-PARITY-01). Findings first. | none | M (S each) |
+| 6 | Keep the login form busy during manual sign-in; restoration keeps its loader. | runtime-parity session binding | S–M |
+| 7 | Device QA pass for this branch and the runtime-parity branch (list in the delivery report). | device access | S |
 
 Web documentation corrections for the Web owner (not edited here): the matrix row stating the Android owner preview
-is missing, and the counterpart-audio row, which overstates the Android gap (only targeted audio-URL renewal is
-missing).
+is missing, and the counterpart-audio row, which overstates the Android gap (targeted audio-URL renewal is now
+implemented on `fix/android-chat-runtime-parity`).

@@ -205,4 +205,52 @@ class ChatAudioComposerUiStateTest {
         assertTrue(state.deleteAvailable)
         assertTrue(state.sendAvailable)
     }
+
+    @Test
+    fun `remaining capacity copy is server authoritative singular plural and hidden when not sendable`() {
+        fun state(
+            remaining: Int?,
+            enabled: Boolean = true,
+            reason: String? = null,
+            canSend: Boolean = true,
+            uploading: Boolean = false,
+            settled: Boolean = true,
+            sending: Boolean = false,
+        ) = chatAudioComposerUiState(
+            chat = TestDtos.chat(
+                audioPolicy = TestDtos.audioPolicy(enabled = enabled, unavailableReason = reason, remainingMessages = remaining),
+            ).toDomain(),
+            canSendMessages = canSend,
+            sendingMessage = sending,
+            audioUploading = uploading,
+            recordingActive = false,
+            loadingChatAction = false,
+            quotaSettled = settled,
+        )
+
+        assertEquals("Te queda 1 audio disponible.", state(1).capacityCopy)
+        assertEquals("Te quedan 3 audios disponibles.", state(3).capacityCopy)
+        // Stable across transient busy gates (no flicker while a text send is in flight).
+        assertEquals("Te queda 1 audio disponible.", state(1, sending = true).capacityCopy)
+        // Second Chat sends null: no count is invented.
+        assertEquals(null, state(null).capacityCopy)
+        assertEquals(null, state(0).capacityCopy)
+        assertEquals(null, state(1, canSend = false).capacityCopy)
+        assertEquals(null, state(1, uploading = true).capacityCopy)
+        assertEquals(null, state(1, settled = false).capacityCopy)
+        val limit = state(0, enabled = false, reason = "LIMIT_REACHED")
+        assertEquals(null, limit.capacityCopy)
+        assertEquals("Ya enviaste el audio disponible en este chat.", limit.disabledCopy)
+        assertEquals(null, state(1, enabled = false, reason = "FEATURE_DISABLED").capacityCopy)
+    }
+
+    @Test
+    fun `second chat countdown rounds minutes up above one minute then counts seconds`() {
+        assertEquals("El segundo chat termina en 10 minutos. Al finalizar volverás a Home.", secondChatCountdownCopy(600_000L))
+        assertEquals("El segundo chat termina en 10 minutos. Al finalizar volverás a Home.", secondChatCountdownCopy(540_001L))
+        assertEquals("El segundo chat termina en 2 minutos. Al finalizar volverás a Home.", secondChatCountdownCopy(60_001L))
+        assertEquals("El segundo chat termina en 60 segundos. Al finalizar volverás a Home.", secondChatCountdownCopy(60_000L))
+        assertEquals("El segundo chat termina en 1 segundo. Al finalizar volverás a Home.", secondChatCountdownCopy(1L))
+        assertEquals("El segundo chat termina en 0 segundos. Al finalizar volverás a Home.", secondChatCountdownCopy(-5L))
+    }
 }

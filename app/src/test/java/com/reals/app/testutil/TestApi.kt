@@ -12,6 +12,7 @@ import com.reals.app.data.dto.ChatDecisionRequestDto
 import com.reals.app.data.dto.ChatExitOutcomeResponseDto
 import com.reals.app.data.dto.ChatExitRequestCreateRequestDto
 import com.reals.app.data.dto.ChatExitRequestResponseDto
+import com.reals.app.data.dto.ChatAudioUrlResponseDto
 import com.reals.app.data.dto.ChatMessageResponseDto
 import com.reals.app.data.dto.ChatResponseDto
 import com.reals.app.data.dto.ChatSafetyCancellationRequestDto
@@ -288,6 +289,11 @@ class FakeRealsApi : RealsApi {
     var chatAudioMessageResponse: Response<ChatMessageResponseDto> =
         Response.success(TestDtos.audioChatMessage())
     var chatHistoryHeaders = okhttp3.Headers.Builder().add("X-Reals-Counterpart-Audio-Access", "ALLOWED").build()
+    var chatAudioUrlHeaders = okhttp3.Headers.Builder().add("X-Reals-Counterpart-Audio-Access", "ALLOWED").build()
+    /** Default: echoes the requested identities with a fresh URL. Error responses are returned as-is. */
+    var chatAudioUrlResponder: (chatId: String, messageId: String) -> Response<ChatAudioUrlResponseDto> =
+        { chatId, messageId -> Response.success(ChatAudioUrlResponseDto(chatId, messageId, "https://renewed.test/$messageId")) }
+    var beforeGetChatAudioUrlResponse: suspend () -> Unit = {}
     var chatMessagesResponse: Response<JsonElement> = Response.success(TestDtos.chatMessagesArrayPayload())
     var firstChatGuidanceResponse: Response<FirstChatGuidanceResponseDto> =
         Response.success(TestDtos.firstChatGuidance())
@@ -828,6 +834,16 @@ class FakeRealsApi : RealsApi {
             } else {
                 Response.error(checkNotNull(response.errorBody()), response.raw())
             }
+        }
+
+    override suspend fun getChatAudioUrl(
+        authorization: String,
+        chatId: String,
+        messageId: String,
+    ): Response<ChatAudioUrlResponseDto> =
+        record("getChatAudioUrl", authorization, "$chatId/$messageId", beforeResponse = beforeGetChatAudioUrlResponse) {
+            val response = chatAudioUrlResponder(chatId, messageId)
+            if (response.isSuccessful) Response.success(response.body(), chatAudioUrlHeaders) else response
         }
 
     override suspend fun requestNextFirstChatGuidanceQuestion(

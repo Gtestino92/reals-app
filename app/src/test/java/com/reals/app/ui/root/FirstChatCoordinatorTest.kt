@@ -1731,6 +1731,7 @@ class FirstChatCoordinatorTest {
             getFirstChatForMatch = GetFirstChatForMatchUseCase(matchRepository),
             submitChatDecision = SubmitChatDecisionUseCase(matchRepository),
             getChatMessages = GetChatMessagesUseCase(chatRepository),
+            getChatAudioUrl = com.reals.app.domain.usecase.GetChatAudioUrlUseCase(chatRepository),
             sendChatMessage = SendChatMessageUseCase(chatRepository),
             sendChatAudioMessage = com.reals.app.domain.usecase.SendChatAudioMessageUseCase(chatRepository),
             putMessageReaction = PutChatMessageReactionUseCase(chatRepository),

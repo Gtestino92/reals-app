@@ -248,6 +248,9 @@ private fun composerSupportingMessages(
     presentation.textState.explanatoryCopy?.let { copy ->
         add(ComposerSupportingMessage(key = "explanatory:$copy", message = copy))
     }
+    presentation.audioState.capacityCopy?.let { copy ->
+        add(ComposerSupportingMessage(key = "audio-capacity:$copy", message = copy))
+    }
     if (
         presentation.audioState.visible &&
         !presentation.audioState.startEnabled &&
@@ -649,6 +652,11 @@ internal data class ChatAudioComposerUiState(
     val startEnabled: Boolean,
     val disabledCopy: String?,
     val maxDurationMillis: Long,
+    /**
+     * Server-authoritative remaining capacity (`audioPolicy.remainingMessages`), only while audio can be sent and
+     * the count is settled. Independent of transient busy gates so it does not flicker during sends or refreshes.
+     */
+    val capacityCopy: String? = null,
 )
 
 internal fun chatAudioComposerUiState(
@@ -659,6 +667,7 @@ internal fun chatAudioComposerUiState(
     audioUploading: Boolean,
     recordingActive: Boolean,
     loadingChatAction: Boolean,
+    quotaSettled: Boolean = true,
 ): ChatAudioComposerUiState {
     val policy = audioPolicy
     val visible = policy != null &&
@@ -680,7 +689,17 @@ internal fun chatAudioComposerUiState(
             null
         },
         maxDurationMillis = policy?.maxDurationMillis ?: DEFAULT_CHAT_AUDIO_MAX_DURATION_MILLIS,
+        capacityCopy = policy?.remainingMessages
+            ?.takeIf { visible && policy.enabled && canSendMessages && quotaSettled && !audioUploading }
+            ?.let(::chatAudioCapacityCopy),
     )
+}
+
+/** Positive remaining audio count only; zero is covered by the unavailable (limit reached) copy. */
+internal fun chatAudioCapacityCopy(remainingMessages: Int): String? = when {
+    remainingMessages <= 0 -> null
+    remainingMessages == 1 -> "Te queda 1 audio disponible."
+    else -> "Te quedan $remainingMessages audios disponibles."
 }
 
 private fun audioUnavailableCopy(reason: ChatAudioUnavailableReason?): String = when (reason) {

@@ -22,6 +22,13 @@ internal data class SecondChatTimingPresentation(
     val genuinelyActive: Boolean,
     val locallyExpired: Boolean,
     val showAbsoluteExpiryWarning: Boolean,
+    /**
+     * Derived writability (backend `docs/commons/api.md`, B1): genuinely active, no elapsed terminal claim
+     * (pending partner-inactivity or no-show claim at or after `expiresAt`) and, once a message exists, before
+     * `inactivityClosesAt`. A due outcome may not be persisted yet, so the chat stays ACTIVE and polled; only
+     * writes pause. An elapsed mutual-completion request never makes the chat read-only.
+     */
+    val writable: Boolean = genuinelyActive,
 )
 
 internal enum class SecondChatEntryAvailabilityState {
@@ -103,6 +110,11 @@ internal fun SecondChatStatus.secondChatTimingPresentation(
     )
     val genuinelyActive = joined && lifecycleActive && remainingMillis != null && remainingMillis > 0
     val locallyExpired = joined && lifecycleActive && remainingMillis != null && remainingMillis <= 0
+    val synchronizedNow = synchronizedNowMillis(statusReceivedAtMillis, nowMillis)
+    val writable = genuinelyActive &&
+        synchronizedNow != null &&
+        !hasElapsedTerminalClaim(synchronizedNow) &&
+        !hasElapsedAutomaticInactivity(synchronizedNow)
     return SecondChatTimingPresentation(
         joined = joined,
         lifecycleActive = lifecycleActive,
@@ -111,7 +123,57 @@ internal fun SecondChatStatus.secondChatTimingPresentation(
         locallyExpired = locallyExpired,
         showAbsoluteExpiryWarning = genuinelyActive &&
             remainingMillis <= SECOND_CHAT_ABSOLUTE_EXPIRY_WARNING_MILLIS,
+        writable = writable,
     )
+}
+
+private fun SecondChatStatus.hasElapsedTerminalClaim(synchronizedNow: Long): Boolean {
+    val inactivityClaim = activeResolutionRequest?.takeIf {
+        it.type == SecondChatResolutionRequestType.PartnerInactivity &&
+            it.status == SecondChatResolutionRequestStatus.Pending
+    }
+    val noShowClaim = activeNoShowClaim?.takeIf {
+        it.type == SecondChatResolutionRequestType.PartnerNoShow &&
+            it.status == SecondChatResolutionRequestStatus.Pending
+    }
+    return listOfNotNull(inactivityClaim, noShowClaim).any { claim ->
+        // An unparseable deadline is not evidence of a due outcome; the backend booleans still gate actions.
+        backendInstantOrNull(claim.expiresAt)?.toEpochMilli()?.let { synchronizedNow >= it } == true
+    }
+}
+
+private fun SecondChatStatus.hasElapsedAutomaticInactivity(synchronizedNow: Long): Boolean {
+    if (lastMessageSenderId.isNullOrBlank()) return false
+    val closesAt = backendInstantOrNull(inactivityClosesAt)?.toEpochMilli() ?: return false
+    return synchronizedNow >= closesAt
+}
+
+/**
+ * A pending mutual-completion request whose `expiresAt <= serverTime` in the received snapshot is expired and
+ * non-blocking: the backend accepts messages and other actions and times it out on the next write. The comparison
+ * uses the snapshot clock, so the backend booleans of the same snapshot already reflect the expiry.
+ */
+internal fun SecondChatStatus.isExpiredMutualCompletionAtReceipt(): Boolean {
+    val request = activeResolutionRequest ?: return false
+    if (request.type != SecondChatResolutionRequestType.MutualCompletion) return false
+    if (request.status != SecondChatResolutionRequestStatus.Pending) return false
+    val expiresAt = backendInstantOrNull(request.expiresAt) ?: return false
+    val server = backendInstantOrNull(serverTime) ?: return false
+    return !expiresAt.isAfter(server)
+}
+
+/**
+ * A live pending request (mutual completion, partner inactivity) blocks new resolution actions. Expired mutual
+ * completion does not; an elapsed inactivity claim still blocks because its terminal outcome is due.
+ */
+internal fun SecondChatStatus.hasBlockingResolutionRequest(): Boolean {
+    val request = activeResolutionRequest ?: return false
+    if (request.status != SecondChatResolutionRequestStatus.Pending) return false
+    return when (request.type) {
+        SecondChatResolutionRequestType.MutualCompletion -> !isExpiredMutualCompletionAtReceipt()
+        SecondChatResolutionRequestType.PartnerInactivity -> true
+        else -> false
+    }
 }
 
 internal fun SecondChatStatus.entryAvailabilityPresentation(
@@ -338,6 +400,8 @@ private fun SecondChatStatus.actionableResolutionRequest(
     ) {
         return null
     }
+    // Expired at receipt: no prompt for the responder; the cooldown and backend booleans take over.
+    if (isExpiredMutualCompletionAtReceipt()) return null
     val remainingMillis = request.expiresAt?.let {
         remainingMillisFromServerSnapshot(
             targetTime = it,

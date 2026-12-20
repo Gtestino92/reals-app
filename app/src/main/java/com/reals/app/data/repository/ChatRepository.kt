@@ -15,6 +15,7 @@ import com.reals.app.data.dto.SendMessageRequestDto
 import com.reals.app.data.dto.SendMessageReplyToRequestDto
 import com.reals.app.data.mapper.toDomain
 import com.reals.app.domain.model.Chat
+import com.reals.app.domain.model.ChatAudioUrl
 import com.reals.app.domain.model.ChatReplyTarget
 import com.reals.app.domain.model.CounterpartAudioAccess
 import com.reals.app.domain.model.SecondChatCompletionDecision
@@ -41,6 +42,13 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.serialization.SerializationException
 import retrofit2.Response
+
+private fun okhttp3.Headers.counterpartAudioAccess(): CounterpartAudioAccess =
+    when (values("X-Reals-Counterpart-Audio-Access").singleOrNull()) {
+        "ALLOWED" -> CounterpartAudioAccess.ALLOWED
+        "RESTRICTED" -> CounterpartAudioAccess.RESTRICTED
+        else -> CounterpartAudioAccess.UNKNOWN
+    }
 
 class ChatRepository(
     private val api: RealsApi,
@@ -112,12 +120,7 @@ class ChatRepository(
         } else {
             response.body().use { body ->
                 currentCoroutineContext().ensureActive()
-                val decision = when (response.headers().values("X-Reals-Counterpart-Audio-Access").singleOrNull()) {
-                    "ALLOWED" -> CounterpartAudioAccess.ALLOWED
-                    "RESTRICTED" -> CounterpartAudioAccess.RESTRICTED
-                    else -> CounterpartAudioAccess.UNKNOWN
-                }
-                onAccess(decision)
+                onAccess(response.headers().counterpartAudioAccess())
                 val messages = withContext(historyDispatcher) {
                     val payload = checkNotNull(body).string()
                     try {
@@ -131,6 +134,23 @@ class ChatRepository(
             }
         }
     }
+
+    /**
+     * One participant audio read URL (`GET .../messages/{messageId}/audio-url`). [onAccess] receives the
+     * `X-Reals-Counterpart-Audio-Access` header of a successful response only; the URL is never logged.
+     */
+    suspend fun getAudioUrl(
+        chatId: String,
+        messageId: String,
+        onAccess: (CounterpartAudioAccess) -> Unit,
+    ): ApiResult<ChatAudioUrl> = authorizedCall { authorization ->
+        val response = api.getChatAudioUrl(authorization, chatId, messageId)
+        if (response.isSuccessful) {
+            currentCoroutineContext().ensureActive()
+            onAccess(response.headers().counterpartAudioAccess())
+        }
+        response
+    }.map { ChatAudioUrl(chatId = it.chatId, messageId = it.messageId, url = it.url) }
 
     suspend fun sendMessage(
         chatId: String,

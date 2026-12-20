@@ -24,6 +24,7 @@ import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
 import com.reals.app.domain.usecase.GetAffinityQuestionCatalogUseCase
 import com.reals.app.domain.usecase.GetChatExitRequestsUseCase
+import com.reals.app.domain.usecase.GetChatAudioUrlUseCase
 import com.reals.app.domain.usecase.GetChatMessagesUseCase
 import com.reals.app.domain.usecase.GetChatUseCase
 import com.reals.app.domain.usecase.GetCurrentLegalDocumentsUseCase
@@ -171,6 +172,7 @@ data class FirstChatFeatureDependencies(
     val getFirstChatForMatch: GetFirstChatForMatchUseCase,
     val submitChatDecision: SubmitChatDecisionUseCase,
     val getChatMessages: GetChatMessagesUseCase,
+    val getChatAudioUrl: GetChatAudioUrlUseCase,
     val sendChatMessage: SendChatMessageUseCase,
     val sendChatAudioMessage: SendChatAudioMessageUseCase,
     val putMessageReaction: PutChatMessageReactionUseCase,
@@ -192,6 +194,7 @@ data class SecondChatFeatureDependencies(
     val getChat: GetChatUseCase,
     val getSecondChatForConnection: GetSecondChatForConnectionUseCase,
     val getChatMessages: GetChatMessagesUseCase,
+    val getChatAudioUrl: GetChatAudioUrlUseCase,
     val sendChatMessage: SendChatMessageUseCase,
     val sendChatAudioMessage: SendChatAudioMessageUseCase,
     val putMessageReaction: PutChatMessageReactionUseCase,

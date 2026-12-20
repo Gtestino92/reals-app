@@ -42,6 +42,7 @@ import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
 import com.reals.app.domain.usecase.FinalizeAccountDeletionUseCase
 import com.reals.app.domain.usecase.GetAffinityQuestionCatalogUseCase
 import com.reals.app.domain.usecase.GetChatExitRequestsUseCase
+import com.reals.app.domain.usecase.GetChatAudioUrlUseCase
 import com.reals.app.domain.usecase.GetChatMessagesUseCase
 import com.reals.app.domain.usecase.GetChatUseCase
 import com.reals.app.domain.usecase.GetCurrentLegalDocumentsUseCase
@@ -200,6 +201,7 @@ class AppContainer(context: Context) {
     val createSecondChatInactivityClaimUseCase = CreateSecondChatInactivityClaimUseCase(chatRepository)
     val dismissSecondChatForConnectionUseCase = DismissSecondChatForConnectionUseCase(chatRepository)
     val getChatMessagesUseCase = GetChatMessagesUseCase(chatRepository)
+    val getChatAudioUrlUseCase = GetChatAudioUrlUseCase(chatRepository)
     val sendChatMessageUseCase = SendChatMessageUseCase(chatRepository)
     val sendChatAudioMessageUseCase = SendChatAudioMessageUseCase(chatRepository)
     val putChatMessageReactionUseCase = PutChatMessageReactionUseCase(chatRepository)
@@ -284,6 +286,7 @@ class AppContainer(context: Context) {
             getFirstChatForMatch = getFirstChatForMatchUseCase,
             submitChatDecision = submitChatDecisionUseCase,
             getChatMessages = getChatMessagesUseCase,
+            getChatAudioUrl = getChatAudioUrlUseCase,
             sendChatMessage = sendChatMessageUseCase,
             sendChatAudioMessage = sendChatAudioMessageUseCase,
             putMessageReaction = putChatMessageReactionUseCase,
@@ -304,6 +307,7 @@ class AppContainer(context: Context) {
             getChat = getChatUseCase,
             getSecondChatForConnection = getSecondChatForConnectionUseCase,
             getChatMessages = getChatMessagesUseCase,
+            getChatAudioUrl = getChatAudioUrlUseCase,
             sendChatMessage = sendChatMessageUseCase,
             sendChatAudioMessage = sendChatAudioMessageUseCase,
             putMessageReaction = putChatMessageReactionUseCase,
