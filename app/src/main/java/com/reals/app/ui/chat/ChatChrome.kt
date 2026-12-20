@@ -117,6 +117,8 @@ import kotlin.time.Duration.Companion.milliseconds
 internal const val MUTUAL_EXIT_CONVERSATION_PAUSED_COPY =
     "La conversación está pausada mientras se resuelve la solicitud."
 
+internal const val SECOND_CHAT_WRITES_PAUSED_COPY = "Verificando el estado del chat..."
+
 private const val MUTUAL_EXIT_TIMEOUT_SECONDS = 20L
 private const val MUTUAL_EXIT_TIMEOUT_RETRY_MILLIS = 2_000L
 private val ChatBubbleOppositeGutter = 28.dp

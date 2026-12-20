@@ -144,7 +144,8 @@ internal object ChatMessageActionHandler {
         if (current.loading || current.refreshing || current.sending || current.audioUpload.uploading || current.actionLoading) {
             return ChatMessageSendPreparation.Ignored
         }
-        if (current.lifecycle.status != null && !current.lifecycle.timingPresentation().genuinelyActive) {
+        // Writable, not merely active: an elapsed terminal claim or inactivity deadline rejects the write (B1).
+        if (current.lifecycle.status != null && !current.lifecycle.timingPresentation().writable) {
             return ChatMessageSendPreparation.Ignored
         }
         val chat = current.chat ?: return ChatMessageSendPreparation.Ignored
@@ -185,7 +186,7 @@ internal object ChatMessageActionHandler {
             current.audioUpload.uploading ||
             current.actionLoading ||
             current.manualBlock.loading ||
-            current.lifecycle.status != null && !current.lifecycle.timingPresentation().genuinelyActive
+            current.lifecycle.status != null && !current.lifecycle.timingPresentation().writable
         ) {
             return ChatAudioSendPreparation.Ignored
         }

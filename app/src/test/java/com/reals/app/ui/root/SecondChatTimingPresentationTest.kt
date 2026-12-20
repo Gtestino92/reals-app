@@ -525,6 +525,106 @@ class SecondChatTimingPresentationTest {
     }
 
     @Test
+    fun `mutual completion expired at receipt stops blocking and shows requester cooldown`() {
+        // Equality belongs to expiry: expiresAt == serverTime is expired (backend `!expiresAt.isAfter(now)`).
+        val request = TestDtos.secondChatResolutionRequest(
+            id = "completion-1",
+            type = "MUTUAL_COMPLETION",
+            requesterUserId = "user-1",
+            responderUserId = "user-2",
+            expiresAt = "2026-06-18T21:10:00Z",
+        ).toDomain()
+        val requesterView = lifecycle(
+            serverTime = "2026-06-18T21:10:00Z",
+            absoluteExpiresAt = "2026-06-18T22:00:00Z",
+            receivedAtMillis = 1_000L,
+            activeResolutionRequest = request,
+            mutualCompletionCooldownUntil = "2026-06-18T21:11:00Z",
+            canClaimPartnerInactivity = true,
+        )
+        val responderView = lifecycle(
+            serverTime = "2026-06-18T21:10:00Z",
+            absoluteExpiresAt = "2026-06-18T22:00:00Z",
+            receivedAtMillis = 1_000L,
+            activeResolutionRequest = request,
+            canRequestMutualCompletion = true,
+        )
+
+        val requester = requesterView.resolutionPresentation("user-1", nowMillis = 1_000L)
+        val responder = responderView.resolutionPresentation("user-2", nowMillis = 1_000L)
+
+        assertTrue(requesterView.status!!.isExpiredMutualCompletionAtReceipt())
+        assertFalse(requesterView.status!!.hasBlockingResolutionRequest())
+        assertNull(requester.activeRequest)
+        assertNull(requester.createCompletion)
+        assertEquals(60_000L, requester.completionCooldown?.remainingMillis)
+        assertTrue(requester.createInactivityClaim?.enabled == true)
+        assertNull(responder.activeRequest)
+        assertTrue(responder.createCompletion?.enabled == true)
+        assertTrue(requesterView.timingPresentation(1_000L).writable)
+    }
+
+    @Test
+    fun `live mutual completion one second before expiry still blocks and keeps the responder prompt`() {
+        val request = TestDtos.secondChatResolutionRequest(
+            type = "MUTUAL_COMPLETION",
+            requesterUserId = "user-1",
+            responderUserId = "user-2",
+            expiresAt = "2026-06-18T21:10:01Z",
+        ).toDomain()
+        val view = lifecycle(
+            serverTime = "2026-06-18T21:10:00Z",
+            absoluteExpiresAt = "2026-06-18T22:00:00Z",
+            receivedAtMillis = 1_000L,
+            activeResolutionRequest = request,
+        )
+
+        assertTrue(view.status!!.hasBlockingResolutionRequest())
+        assertTrue(view.resolutionPresentation("user-2", nowMillis = 1_000L).activeRequest?.controlsEnabled == true)
+    }
+
+    @Test
+    fun `elapsed terminal claims and inactivity deadline pause writes without ending the active chat`() {
+        val inactivityClaim = TestDtos.secondChatResolutionRequest(
+            type = "PARTNER_INACTIVITY",
+            expiresAt = "2026-06-18T21:10:30Z",
+        ).toDomain()
+        val noShowClaim = TestDtos.secondChatResolutionRequest(
+            type = "PARTNER_NO_SHOW",
+            expiresAt = "2026-06-18T21:10:30Z",
+        ).toDomain()
+        fun timing(
+            nowMillis: Long,
+            claim: SecondChatResolutionRequest? = null,
+            noShow: SecondChatResolutionRequest? = null,
+            inactivityClosesAt: String? = null,
+            lastMessageSenderId: String? = "user-1",
+        ) = lifecycle(
+            serverTime = "2026-06-18T21:10:00Z",
+            absoluteExpiresAt = "2026-06-18T22:00:00Z",
+            receivedAtMillis = 1_000L,
+            activeResolutionRequest = claim,
+            activeNoShowClaim = noShow,
+            inactivityClosesAt = inactivityClosesAt,
+            lastMessageSenderId = lastMessageSenderId,
+        ).timingPresentation(nowMillis)
+
+        // Live claim: still writable (a new message cancels it).
+        assertTrue(timing(nowMillis = 30_999L, claim = inactivityClaim).writable)
+        // Local time advancing past the claim deadline after receipt.
+        val elapsed = timing(nowMillis = 31_000L, claim = inactivityClaim)
+        assertTrue(elapsed.genuinelyActive)
+        assertFalse(elapsed.writable)
+        assertFalse(timing(nowMillis = 31_000L, noShow = noShowClaim).writable)
+        // Automatic inactivity applies only once a message exists.
+        assertTrue(timing(nowMillis = 30_999L, inactivityClosesAt = "2026-06-18T21:10:30Z").writable)
+        assertFalse(timing(nowMillis = 31_000L, inactivityClosesAt = "2026-06-18T21:10:30Z").writable)
+        assertTrue(
+            timing(nowMillis = 31_000L, inactivityClosesAt = "2026-06-18T21:10:30Z", lastMessageSenderId = null).writable
+        )
+    }
+
+    @Test
     fun `terminal read only status exposes no resolution actions`() {
         val presentation = lifecycle(
             chatStatus = "FINISHED",
@@ -737,6 +837,132 @@ class SecondChatTimingPresentationTest {
         assertEquals(1_000L, state.lifecycle.statusReceivedAtMillis)
         assertEquals("request-1", state.lifecycle.status?.activeResolutionRequest?.id)
     }
+
+    @Test
+    fun `completion request after an expired request is sent because the backend permits it`() = runTest(dispatcher) {
+        val expired = TestDtos.secondChatResolutionRequest(
+            type = "MUTUAL_COMPLETION",
+            requesterUserId = "user-2",
+            responderUserId = "user-1",
+            expiresAt = "2026-06-18T21:10:00Z",
+        ).toDomain()
+        val api = FakeRealsApi()
+        val coordinator = coordinator(api, mutableListOf(1_000L, 1_001L, 1_002L))
+
+        coordinator.createCompletionRequest(
+            current = secondChatState(
+                lifecycle = lifecycle(
+                    serverTime = "2026-06-18T21:10:00Z",
+                    absoluteExpiresAt = "2026-06-18T22:00:00Z",
+                    receivedAtMillis = 1_000L,
+                    activeResolutionRequest = expired,
+                    canRequestMutualCompletion = true,
+                )
+            ),
+            onPending = {},
+        )
+
+        assertEquals("createSecondChatCompletionRequest", api.calls.first())
+    }
+
+    @Test
+    fun `live completion request blocks new completion and inactivity claims locally`() = runTest(dispatcher) {
+        val live = TestDtos.secondChatResolutionRequest(
+            type = "MUTUAL_COMPLETION",
+            expiresAt = "2026-06-18T21:10:30Z",
+        ).toDomain()
+        val api = FakeRealsApi()
+        val coordinator = coordinator(api, mutableListOf(1_000L, 1_000L))
+        val current = secondChatState(
+            lifecycle = lifecycle(
+                serverTime = "2026-06-18T21:10:00Z",
+                absoluteExpiresAt = "2026-06-18T22:00:00Z",
+                receivedAtMillis = 1_000L,
+                activeResolutionRequest = live,
+                // Inconsistent permissive flags must not bypass a live request.
+                canRequestMutualCompletion = true,
+                canClaimPartnerInactivity = true,
+            )
+        )
+
+        coordinator.createCompletionRequest(current, onPending = {})
+        coordinator.createInactivityClaim(current, onPending = {})
+
+        assertTrue(api.calls.isEmpty())
+    }
+
+    @Test
+    fun `actions and sends are refused while an elapsed claim pauses writes`() = runTest(dispatcher) {
+        val elapsedClaim = TestDtos.secondChatResolutionRequest(
+            type = "PARTNER_INACTIVITY",
+            expiresAt = "2026-06-18T21:10:30Z",
+        ).toDomain()
+        val api = FakeRealsApi()
+        // Received before the claim deadline; local time then advances past it.
+        val coordinator = coordinator(api, mutableListOf(31_000L))
+        fun state(receivedAtMillis: Long) = secondChatState(
+            lifecycle = lifecycle(
+                serverTime = "2026-06-18T21:10:00Z",
+                absoluteExpiresAt = "2026-06-18T22:00:00Z",
+                receivedAtMillis = receivedAtMillis,
+                activeResolutionRequest = elapsedClaim,
+                canRequestMutualCompletion = true,
+            )
+        )
+
+        coordinator.createCompletionRequest(state(receivedAtMillis = 1_000L), onPending = {})
+
+        assertTrue(api.calls.isEmpty())
+        // The send gate reads the wall clock: received 31 s ago, i.e. 1 s after the claim deadline.
+        assertEquals(
+            ChatMessageSendPreparation.Ignored,
+            ChatMessageActionHandler.prepareSecondChatSend(state(System.currentTimeMillis() - 31_000L), "hola"),
+        )
+        assertTrue(
+            ChatMessageActionHandler.prepareSecondChatSend(state(System.currentTimeMillis()), "hola")
+                is ChatMessageSendPreparation.Accepted
+        )
+    }
+
+    @Test
+    fun `completion request answered with a reconciled terminal outcome installs it without a pending request`() =
+        runTest(dispatcher) {
+            val api = FakeRealsApi().apply {
+                secondChatStatusResponseQueue = mutableListOf(
+                    Response.success(
+                        TestDtos.secondChatStatus(
+                            activeResolutionRequest = null,
+                            chatStatus = "EXPIRED",
+                            endedReason = "ABSOLUTE_TIMEOUT",
+                            readOnlyUntil = "2026-06-19T21:10:00Z",
+                            serverTime = "2026-06-18T22:00:00Z",
+                        )
+                    )
+                )
+                chatResponse = Response.success(
+                    TestDtos.chat(status = "EXPIRED").copy(chatType = "SECOND_CHAT", readOnlyUntil = "2026-06-19T21:10:00Z")
+                )
+            }
+            val coordinator = coordinator(api, mutableListOf(1_000L, 2_000L, 2_001L))
+
+            val result = coordinator.createCompletionRequest(
+                current = secondChatState(
+                    lifecycle = lifecycle(
+                        serverTime = "2026-06-18T21:10:00Z",
+                        absoluteExpiresAt = "2026-06-18T22:00:00Z",
+                        receivedAtMillis = 1_000L,
+                        canRequestMutualCompletion = true,
+                    )
+                ),
+                onPending = {},
+            )
+
+            val state = (result as SecondChatLoadResult.Show).state
+            assertEquals(ChatStatus.Expired, state.lifecycle.status?.chatStatus)
+            assertNull(state.lifecycle.status?.activeResolutionRequest)
+            assertFalse(state.lifecycle.timingPresentation(2_000L).genuinelyActive)
+            assertEquals(1, api.calls.count { it == "createSecondChatCompletionRequest" })
+        }
 
     @Test
     fun `accepting completion installs returned terminal snapshot`() = runTest(dispatcher) {
@@ -1625,8 +1851,14 @@ class SecondChatTimingPresentationTest {
         entryClosesAt: String = "2026-06-18T21:20:00Z",
         myAttendanceStatus: String = "ON_TIME",
         partnerAttendanceStatus: String = "ON_TIME",
+        activeNoShowClaim: SecondChatResolutionRequest? = null,
+        inactivityClosesAt: String? = null,
+        lastMessageSenderId: String? = "user-1",
     ): SecondChatLifecycleUiState = SecondChatLifecycleUiState(
         status = status(
+            activeNoShowClaim = activeNoShowClaim,
+            inactivityClosesAt = inactivityClosesAt,
+            lastMessageSenderId = lastMessageSenderId,
             connectionId = connectionId,
             chatId = chatId,
             serverTime = serverTime,
@@ -1662,8 +1894,15 @@ class SecondChatTimingPresentationTest {
         canRequestMutualCompletion: Boolean = false,
         mutualCompletionCooldownUntil: String? = null,
         canClaimPartnerInactivity: Boolean = false,
+        activeNoShowClaim: SecondChatResolutionRequest? = null,
+        // No automatic inactivity deadline unless a test sets one (the shared fixture default is 21:10).
+        inactivityClosesAt: String? = null,
+        lastMessageSenderId: String? = "user-1",
     ): SecondChatStatus = TestDtos.secondChatStatus(
         chatId = chatId,
+        activeNoShowClaim = activeNoShowClaim?.toDto(),
+        inactivityClosesAt = inactivityClosesAt,
+        lastMessageSenderId = lastMessageSenderId,
         scheduledAt = scheduledAt,
         entryClosesAt = entryClosesAt,
         chatStatus = chatStatus,
@@ -1672,16 +1911,7 @@ class SecondChatTimingPresentationTest {
         partnerAttendanceStatus = partnerAttendanceStatus,
         canJoin = canJoin,
         canClaimPartnerNoShow = canClaimPartnerNoShow,
-        activeResolutionRequest = activeResolutionRequest?.let {
-            TestDtos.secondChatResolutionRequest(
-                id = it.id,
-                type = it.type.rawValue,
-                requesterUserId = it.requesterUserId,
-                responderUserId = it.responderUserId,
-                status = it.status.rawValue,
-                expiresAt = it.expiresAt,
-            )
-        },
+        activeResolutionRequest = activeResolutionRequest?.toDto(),
         canRequestMutualCompletion = canRequestMutualCompletion,
         mutualCompletionCooldownUntil = mutualCompletionCooldownUntil,
         canClaimPartnerInactivity = canClaimPartnerInactivity,
@@ -1690,6 +1920,15 @@ class SecondChatTimingPresentationTest {
         serverTime = serverTime,
         absoluteExpiresAt = absoluteExpiresAt,
     ).toDomain()
+
+    private fun SecondChatResolutionRequest.toDto() = TestDtos.secondChatResolutionRequest(
+        id = id,
+        type = type.rawValue,
+        requesterUserId = requesterUserId,
+        responderUserId = responderUserId,
+        status = status.rawValue,
+        expiresAt = expiresAt,
+    )
 
     private fun secondChatState(
         lifecycle: SecondChatLifecycleUiState,

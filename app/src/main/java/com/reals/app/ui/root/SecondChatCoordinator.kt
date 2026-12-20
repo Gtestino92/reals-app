@@ -168,7 +168,7 @@ internal class SecondChatCoordinator(
         val status = current.lifecycle.status ?: return SecondChatLoadResult.Show(current)
         if (!canRunSecondChatResolutionAction(current) ||
             !status.canRequestMutualCompletion ||
-            status.hasPendingCompletionOrInactivityRequest()
+            status.hasBlockingResolutionRequest()
         ) {
             return SecondChatLoadResult.Show(current)
         }
@@ -235,7 +235,7 @@ internal class SecondChatCoordinator(
         val status = current.lifecycle.status ?: return SecondChatLoadResult.Show(current)
         if (!canRunSecondChatResolutionAction(current) ||
             !status.canClaimPartnerInactivity ||
-            status.hasPendingCompletionOrInactivityRequest()
+            status.hasBlockingResolutionRequest()
         ) {
             return SecondChatLoadResult.Show(current)
         }
@@ -489,7 +489,7 @@ internal class SecondChatCoordinator(
             !current.audioUpload.uploading &&
             !current.actionLoading &&
             !current.manualBlock.loading &&
-            current.lifecycle.timingPresentation(nowMillis()).genuinelyActive
+            current.lifecycle.timingPresentation(nowMillis()).writable
 
     private suspend fun refreshAfterSecondChatActionFailure(
         pending: RealsRootUiState.SecondChat,
@@ -564,13 +564,6 @@ internal fun SecondChatStatus.isWaitingForPartner(): Boolean =
 internal fun SecondChatStatus.hasPendingNoShowClaim(): Boolean =
     activeNoShowClaim?.type == SecondChatResolutionRequestType.PartnerNoShow &&
         activeNoShowClaim.status == SecondChatResolutionRequestStatus.Pending
-
-internal fun SecondChatStatus.hasPendingCompletionOrInactivityRequest(): Boolean =
-    activeResolutionRequest?.status == SecondChatResolutionRequestStatus.Pending &&
-        (
-            activeResolutionRequest.type == SecondChatResolutionRequestType.MutualCompletion ||
-                activeResolutionRequest.type == SecondChatResolutionRequestType.PartnerInactivity
-            )
 
 internal fun SecondChatEndedReason?.secondChatResultCopy(): String = when (this) {
     SecondChatEndedReason.NoShow -> "La cita terminó porque una de las personas no llegó."
