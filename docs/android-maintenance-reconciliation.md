@@ -83,9 +83,9 @@ Based on `development` at `cd9e0f0`; backend reference `cf91fad`, Web reference 
 
 | Component | Status |
 | --- | --- |
-| A. Second Chat lifecycle (B1) | Implemented: an expired `PENDING` mutual-completion request no longer blocks; writes pause on due claims and inactivity. First Chat ordinary exit and Home after termination verified, unchanged. |
+| A. Second Chat lifecycle (B1) | Implemented: an expired `PENDING` mutual-completion request no longer blocks; writes (sends, reactions, failed-text retries) pause on due claims and inactivity (review C1). First Chat ordinary exit and Home after termination verified, unchanged. |
 | B. Second Chat read efficiency | Implemented: validated status `chatMetadata` replaces the chat-detail read; one bounded detail read otherwise. Intervals unchanged. |
-| C. Targeted audio URL renewal | Implemented (see [security.md](security.md#participant-chat-audio)). |
+| C. Targeted audio URL renewal | Implemented, with generation-bound publication (review C2) and a receipt-based `429` embargo (review C3); see [security.md](security.md#participant-chat-audio). |
 | D. UX parity | Implemented: server-authoritative remaining-audio notice (singular and plural; zero keeps the limit copy) and a final-ten-minute countdown. Refresh stability of header, composer, draft, scroll, selection and error, plus IME and landscape, inspected in code with no confirmed gap; device QA outstanding. |
 
 | Flow | Before | After | Basis |
@@ -97,7 +97,7 @@ Based on `development` at `cd9e0f0`; backend reference `cf91fad`, Web reference 
 | Foreground Second Chat at the 2 s cadence | about 90 GETs/min | about 60 GETs/min | Estimated from the measured poll and the interval |
 | Audio playback recovery | one full history GET (payload grows with history) | one audio-URL GET, no history read | Measured: `ChatHistoryOwnerAudioRenewalTest`, `RealsRootViewModelMediaAccessTest` |
 | Concurrent recovery of one audio | one full history GET per caller | one shared audio-URL GET | Measured: `ChatHistoryOwnerAudioRenewalTest` |
-| Recovery storm (many audios) | unbounded | at most 6 per rolling 60 s; none until `Retry-After` after `429` | Measured: `ChatHistoryOwnerAudioRenewalTest` |
+| Recovery storm (many audios) | unbounded | at most 6 per rolling 60 s; none until `Retry-After` after `429`, counted from receipt | Measured: `ChatHistoryOwnerAudioRenewalTest` |
 
 ## Next maintenance tasks
 
