@@ -129,7 +129,7 @@ fun MatchmakingHomeScreen(
     /** The retained Home is unconfirmed: Search and its location preparation wait for reconciliation. */
     homeReconcileRequired: Boolean = false,
 ) {
-    if (screenModel == null && homeLoading) {
+    if (showsInitialHomeLoading(screenModel, homeLoading, homeError)) {
         LoadingHomeStateScreen()
         return
     }

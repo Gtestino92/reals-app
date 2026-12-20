@@ -117,6 +117,19 @@ class HomeRulesTest {
     }
 
     @Test
+    fun `initial Home skeleton is only for a first load without an error`() {
+        val error = com.reals.app.core.network.ApiError.Network("offline")
+
+        // Ordinary first load: nothing to show yet.
+        assertTrue(showsInitialHomeLoading(screenModel = null, homeLoading = true, homeError = null))
+        // Retrying a failed first load keeps the error and its disabled retry action.
+        assertFalse(showsInitialHomeLoading(screenModel = null, homeLoading = true, homeError = error))
+        assertFalse(showsInitialHomeLoading(screenModel = null, homeLoading = false, homeError = error))
+        // A retained Home never falls back to the skeleton.
+        assertFalse(showsInitialHomeLoading(screenModel = emptyHomeScreenModel(), homeLoading = true, homeError = null))
+    }
+
+    @Test
     fun `second chat availability polling stops after expiration`() {
         val model = emptyHomeScreenModel().copy(
             nextSteps = listOf(

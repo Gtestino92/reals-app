@@ -994,6 +994,39 @@ class HomeOwnershipReconciliationTest {
     }
 
     @Test
+    fun `retry of a failed first Home load keeps its error without a screen model`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 9)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val previous = ApiError.Network("offline")
+        val failedFirstLoad = RealsRootUiState.Ready(
+            session = defaultSession,
+            home = HomeUiState(homeReconcile = HomeReconcileNeed.Home, homeError = previous),
+        )
+        val state = MutableStateFlow<RealsRootUiState>(failedFirstLoad)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        val retrying = (state.value as RealsRootUiState.Ready).home
+        assertTrue(retrying.homeLoading)
+        assertNull(retrying.screenModel)
+        assertEquals(previous, retrying.homeError)
+        assertEquals(
+            false,
+            com.reals.app.ui.matchmaking.showsInitialHomeLoading(retrying.screenModel, retrying.homeLoading, retrying.homeError),
+        )
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val loaded = (state.value as RealsRootUiState.Ready).home
+        assertNull(loaded.homeError)
+        assertNotNull(loaded.screenModel)
+    }
+
+    @Test
     fun `failed manual retry replaces the previous error`() = runTest {
         val api = FakeRealsApi().apply { homeSnapshotResponseQueue += backendErrorResponse(500, "SERVER_ERROR") }
         val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3).withHomeError(ApiError.Network("offline")))

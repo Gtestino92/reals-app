@@ -39,6 +39,17 @@ import kotlin.time.Duration.Companion.milliseconds
 private const val SEARCHING_CHAT_TITLE = "Buscando chat"
 
 const val SEARCHING_CHAT_BODY = "Estamos buscando alguien compatible. Cuando encontremos una persona, vas a entrar al chat automaticamente."
+/**
+ * The skeleton is only for a first load with nothing to show. A retry of a failed first load
+ * keeps the error and its disabled retry action visible (the retry retains the error until the
+ * read resolves) instead of swapping to the skeleton and back.
+ */
+internal fun showsInitialHomeLoading(
+    screenModel: HomeScreenModel?,
+    homeLoading: Boolean,
+    homeError: ApiError?,
+): Boolean = screenModel == null && homeLoading && homeError == null
+
 @Composable
 internal fun LoadingHomeStateScreen() {
     Column(
