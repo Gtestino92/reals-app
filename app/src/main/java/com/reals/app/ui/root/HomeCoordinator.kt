@@ -98,8 +98,29 @@ internal class HomeCoordinator(
      */
     private var queueReconcileOwner: ProfileOwnerKey? = null
 
-    /** Queue writes (admission, leave, automatic re-entry) whose outcome is not yet known. */
-    private var queueWritesInFlight = 0
+    /**
+     * Queue writes (admission, leave, automatic re-entry) per owner: how many are still
+     * outstanding and the [queueWriteSequence] of the last start or completion. A queue
+     * recovery may clear uncertainty only from a sample taken with no write outstanding and
+     * none started or completed during it ([QueueWriteMark.isSettledFor]).
+     */
+    private class QueueWriteTracker {
+        var outstanding = 0
+        var lastEvent = 0L
+    }
+
+    private val queueWrites = mutableMapOf<ProfileOwnerKey, QueueWriteTracker>()
+    private var queueWriteSequence = 0L
+
+    /** Queue-write state of one owner when a recovery started its reads. */
+    private inner class QueueWriteMark(val owner: ProfileOwnerKey) {
+        private val outstandingAtStart = queueWrites[owner]?.outstanding ?: 0
+        private val sequenceAtStart = queueWriteSequence
+
+        /** The sample followed every write of [owner] and no write started or ended during it. */
+        fun isSettled(): Boolean =
+            outstandingAtStart == 0 && (queueWrites[owner]?.lastEvent ?: 0L) <= sequenceAtStart
+    }
 
     /**
      * Ownership of one foreground Home operation. It may publish only while it is the newest
@@ -117,6 +138,8 @@ internal class HomeCoordinator(
         val generation: Long,
         val session: ProvisionedSession,
         var expectedState: RealsRootUiState,
+        /** Return and recovery operations also require the session's authentication to be the live one. */
+        val requireLiveAuthentication: Boolean = false,
     ) {
         /** The Ready state the operation started from (or first published); concurrent changes are measured against it. */
         private var origin: RealsRootUiState.Ready? = expectedState as? RealsRootUiState.Ready
@@ -129,6 +152,7 @@ internal class HomeCoordinator(
         fun isCurrent(): Boolean {
             if (generation != homeGeneration) return false
             if (!isSessionCurrent(session)) return false
+            if (requireLiveAuthentication && liveAuthenticationSessionId() != session.authenticationSessionId) return false
             return when (val current = uiState.value) {
                 is RealsRootUiState.Ready -> current.session.sameProfileOwner(session)
                 else -> current === expectedState
@@ -172,9 +196,12 @@ internal class HomeCoordinator(
         var cancelHandled = false
     }
 
-    private fun beginHomeOperation(session: ProvisionedSession): HomeOperation {
+    private fun beginHomeOperation(
+        session: ProvisionedSession,
+        requireLiveAuthentication: Boolean = false,
+    ): HomeOperation {
         homeGeneration += 1
-        return HomeOperation(homeGeneration, session, uiState.value)
+        return HomeOperation(homeGeneration, session, uiState.value, requireLiveAuthentication)
     }
 
     // -- Public API for RealsRootViewModel -------------------------------------
@@ -373,7 +400,7 @@ internal class HomeCoordinator(
                 ),
             )
             operation.publish(pending)
-            val result = trackQueueWrite { dependencies.enqueueMatchmaking(location) }
+            val result = trackQueueWrite(operation) { dependencies.enqueueMatchmaking(location) }
             if (!operation.isCurrent()) return
 
             if (attempt.cancelRequested) {
@@ -545,7 +572,7 @@ internal class HomeCoordinator(
         operation: HomeOperation,
         pending: RealsRootUiState.Ready,
     ) {
-        val result = trackQueueWrite { dependencies.leaveQueue() }
+        val result = trackQueueWrite(operation) { dependencies.leaveQueue() }
         if (!operation.isCurrent()) return
         val base = pending.copy(
             home = pending.home.copy(
@@ -575,8 +602,11 @@ internal class HomeCoordinator(
     }
 
     /** Explicit recovery after an uncertain queue write: Home and queue must agree. */
-    private fun recoverQueueAndHome(current: RealsRootUiState.Ready) {
-        val operation = beginHomeOperation(current.session)
+    private fun recoverQueueAndHome(
+        current: RealsRootUiState.Ready,
+        requireLiveAuthentication: Boolean = false,
+    ) {
+        val operation = beginHomeOperation(current.session, requireLiveAuthentication)
         scope.launch {
             recoverQueueAndHomeFor(
                 operation = operation,
@@ -614,7 +644,9 @@ internal class HomeCoordinator(
         intendedInQueue: Boolean?,
         uncertainWrite: Boolean,
         alwaysCheckQueue: Boolean = true,
+        writeFollowUpAllowed: Boolean = true,
     ) {
+        val writes = QueueWriteMark(operation.session.profileOwnerKey())
         val snapshotResult = readSettledHomeSnapshot(operation.session, operation::isCurrent) {
             dependencies.getHomeSnapshot()
         }
@@ -632,7 +664,23 @@ internal class HomeCoordinator(
             queueResult == null ||
                 (queue != null && queue.userId == operation.session.user.id && queue.inQueue == snapshot.home.matchmaking.inQueue)
             )
-        if (!agreed) {
+        val writesSettled = writes.isSettled()
+        if (snapshot != null && !writesSettled && writeFollowUpAllowed && !hasOutstandingQueueWrite(operation.session)) {
+            // A queue write ended during these reads: they may straddle it, so sample once more.
+            reconcileQueueAndHome(
+                operation = operation,
+                base = base,
+                error = error,
+                intendedInQueue = intendedInQueue,
+                uncertainWrite = uncertainWrite,
+                alwaysCheckQueue = alwaysCheckQueue,
+                writeFollowUpAllowed = false,
+            )
+            return
+        }
+        // Reads that may precede an outstanding write never settle membership: the last
+        // confirmed Home stays, reconciliation stays required and the write is not replayed.
+        if (!agreed || !writesSettled) {
             val failure = error
                 ?: (snapshotResult as? ApiResult.Failure)?.error
                 ?: (queueResult as? ApiResult.Failure)?.error
@@ -666,6 +714,8 @@ internal class HomeCoordinator(
 
     fun dismissSecondChatFromHome(connectionId: String) {
         val current = uiState.value as? RealsRootUiState.Ready ?: return
+        // A retained or unconfirmed Home is display-only.
+        if (!current.home.allowsEngagementActions()) return
         val cleanConnectionId = connectionId.trim()
         if (cleanConnectionId.isBlank()) return
         val operation = beginHomeOperation(current.session)
@@ -721,8 +771,14 @@ internal class HomeCoordinator(
         preloadedHome: HomeSnapshot? = null,
         allowDraftHomeWithoutInteractions: Boolean = false,
         retainErrorWhileLoading: Boolean = false,
+        requireLiveAuthentication: Boolean = false,
     ) {
-        val operation = beginHomeOperation(ready.session)
+        // A load that consumes the retained queue requirement is bound to the live authentication.
+        val operation = beginHomeOperation(
+            session = ready.session,
+            requireLiveAuthentication = requireLiveAuthentication ||
+                queueReconcileOwner == ready.session.profileOwnerKey(),
+        )
         // Nothing, not even the loading state, is published for an obsolete authentication.
         if (!operation.isCurrent()) return
         // A fresh or seeded Ready must not forget an uncertain queue write recorded for this
@@ -927,7 +983,7 @@ internal class HomeCoordinator(
         val operation = beginHomeOperation(session)
 
         if (!operation.isCurrent()) return
-        val enqueueResult = trackQueueWrite { dependencies.enqueueMatchmaking(location) }
+        val enqueueResult = trackQueueWrite(operation) { dependencies.enqueueMatchmaking(location) }
         if (!operation.isCurrent()) return
         when (enqueueResult) {
             is ApiResult.Success -> loadHomeFor(
@@ -1032,22 +1088,24 @@ internal class HomeCoordinator(
             publishLoadingState = true,
             autoNavigateEngagements = autoNavigateEngagements,
             allowDraftHomeWithoutInteractions = true,
+            requireLiveAuthentication = true,
         )
     }
 
     /**
      * Records the Home group of [ready] for its owner before an engagement replaces it. A
-     * different owner replaces every retained value. A queue requirement (or a queue write
-     * still in flight) is recorded independently of whether a displayable Home exists.
+     * different owner replaces every retained value. A queue requirement is recorded
+     * independently of whether a displayable Home exists. An outstanding queue write needs
+     * no record here: every Home load of its owner recovers while it is outstanding, and a
+     * superseded write records its own uncertainty when it ends ([trackQueueWrite]).
      */
     fun retainHomeFrom(ready: RealsRootUiState.Ready) {
+        // An obsolete Ready neither records nor drops anything of the live owner.
+        if (!isLiveOwner(ready.session)) return
         val owner = ready.session.profileOwnerKey()
         if (retainedHome?.owner != owner) retainedHome = null
         if (queueReconcileOwner != null && queueReconcileOwner != owner) queueReconcileOwner = null
-        if (!isSessionCurrent(ready.session)) return
-        if (ready.home.homeReconcile == HomeReconcileNeed.Queue || queueWritesInFlight > 0) {
-            queueReconcileOwner = owner
-        }
+        if (ready.home.homeReconcile == HomeReconcileNeed.Queue) queueReconcileOwner = owner
         val home = ready.home
         val homeState = home.homeState
         if (homeState == null || home.screenModel == null) return
@@ -1114,7 +1172,9 @@ internal class HomeCoordinator(
     /** The retained Home, only for the same owner whose authentication is still live. */
     private fun usableRetainedHome(session: ProvisionedSession): RetainedHome? {
         val retained = retainedHome ?: return null
-        if (retained.owner != session.profileOwnerKey() || !isLiveOwner(session)) {
+        // An obsolete session never reads nor drops the live owner's retained Home.
+        if (!isLiveOwner(session)) return null
+        if (retained.owner != session.profileOwnerKey()) {
             retainedHome = null
             return null
         }
@@ -1122,6 +1182,7 @@ internal class HomeCoordinator(
     }
 
     private fun isQueueReconcileRequiredFor(session: ProvisionedSession): Boolean {
+        if (hasOutstandingQueueWrite(session)) return true
         val owner = queueReconcileOwner ?: return false
         if (owner == session.profileOwnerKey()) return true
         // Another authentication or profile owns Home now: the old requirement cannot apply.
@@ -1136,13 +1197,46 @@ internal class HomeCoordinator(
     private fun isLiveOwner(session: ProvisionedSession): Boolean =
         isSessionCurrent(session) && liveAuthenticationSessionId() == session.authenticationSessionId
 
-    private suspend fun <T> trackQueueWrite(write: suspend () -> T): T {
-        queueWritesInFlight += 1
-        try {
-            return write()
+    private fun hasOutstandingQueueWrite(session: ProvisionedSession): Boolean =
+        (queueWrites[session.profileOwnerKey()]?.outstanding ?: 0) > 0
+
+    /**
+     * Runs one queue write of [operation]'s owner. A write whose operation was superseded
+     * meanwhile (navigation, a newer Home operation) is reconciled by nobody, so its owner's
+     * membership becomes uncertain unless the write was definitely rejected.
+     */
+    private suspend fun <T> trackQueueWrite(
+        operation: HomeOperation,
+        write: suspend () -> ApiResult<T>,
+    ): ApiResult<T> {
+        val tracker = queueWrites.getOrPut(operation.session.profileOwnerKey()) { QueueWriteTracker() }
+        tracker.outstanding += 1
+        tracker.lastEvent = ++queueWriteSequence
+        val result = try {
+            write()
         } finally {
-            queueWritesInFlight -= 1
+            tracker.outstanding -= 1
+            tracker.lastEvent = ++queueWriteSequence
         }
+        if (!operation.isCurrent()) onSupersededQueueWrite(operation.session, result)
+        return result
+    }
+
+    /**
+     * Records the uncertainty of a superseded queue write for its owner, only while that
+     * owner's authentication is live (a replaced owner is never touched). An idle Home of
+     * that owner recovers queue and Home once; nothing is replayed.
+     */
+    private fun onSupersededQueueWrite(session: ProvisionedSession, result: ApiResult<*>) {
+        if (result is ApiResult.Failure && result.error.isDefiniteRejection()) return
+        if (!isLiveOwner(session)) return
+        queueReconcileOwner = session.profileOwnerKey()
+        val current = uiState.value as? RealsRootUiState.Ready ?: return
+        if (!current.session.sameProfileOwner(session) || current.home.homeLoading) return
+        recoverQueueAndHome(
+            current = current.copy(home = current.home.copy(homeReconcile = HomeReconcileNeed.Queue)),
+            requireLiveAuthentication = true,
+        )
     }
 
     /** Snapshot of the locally-hidden interactions, used by the mapper and routing. */

@@ -8,6 +8,7 @@ import com.reals.app.notifications.PushNotificationContract.TYPE_SECOND_CHAT_STA
 import com.reals.app.testutil.FakeRealsApi
 import com.reals.app.testutil.TestDomain
 import com.reals.app.testutil.TestDtos
+import com.reals.app.testutil.backendErrorResponse
 import com.reals.app.ui.matchmaking.HomeUiMapper
 import com.reals.app.ui.matchmaking.LocalHiddenInteractions
 import kotlinx.coroutines.CompletableDeferred
@@ -255,6 +256,77 @@ class RealsRootViewModelHomeRetentionTest {
         assertFalse(confirmed.home.homeLoading)
         assertEquals(7L, confirmed.home.homeStatusVersion)
         assertEquals(listOf("getHomeSnapshot"), api.calls.drop(mark).filter { it.startsWith("getHome") || it.contains("Affinity") })
+    }
+
+    @Test
+    fun `an unconfirmed Home rejects every Home-origin engagement entry`() = runTest(dispatcher) {
+        val confirmed = retainedReady()
+        for (unconfirmed in listOf(
+            confirmed.copy(home = confirmed.home.copy(homeLoading = true)),
+            confirmed.copy(home = confirmed.home.copy(homeReconcile = HomeReconcileNeed.Home)),
+            confirmed.copy(home = confirmed.home.copy(homeReconcile = HomeReconcileNeed.Queue)),
+        )) {
+            val api = homeApi()
+            val viewModel = viewModel(api)
+            viewModel.setState(unconfirmed)
+
+            openEveryEngagement(viewModel)
+            advanceUntilIdle()
+
+            assertSame(unconfirmed, viewModel.uiState.value)
+            assertTrue(api.calls.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a failed or unsettled return keeps cached engagement entries display-only`() = runTest(dispatcher) {
+        for (failure in listOf("failed", "unsettled")) {
+            val api = homeApi()
+            val viewModel = viewModel(api)
+            viewModel.setState(retainedReady())
+            api.beforeGetFirstChatForMatchResponse = { CompletableDeferred<Unit>().await() }
+            api.beforeGetMatchResponse = { CompletableDeferred<Unit>().await() }
+            viewModel.openFirstChat("match-1", "chat-1")
+            runCurrent()
+            if (failure == "failed") {
+                api.homeResponse = backendErrorResponse(500, "SERVER_ERROR")
+            } else {
+                api.homeSnapshotReconciled = false
+            }
+            viewModel.closeFirstChat()
+            advanceUntilIdle()
+
+            val returned = viewModel.uiState.value as RealsRootUiState.Ready
+            assertEquals(HomeReconcileNeed.Home, returned.home.homeReconcile)
+            assertTrue(returned.home.homeError != null)
+            val mark = api.calls.size
+            openEveryEngagement(viewModel)
+            advanceUntilIdle()
+            assertSame(returned, viewModel.uiState.value)
+            assertEquals(mark, api.calls.size)
+        }
+    }
+
+    @Test
+    fun `a confirmed Home keeps engagement entries enabled`() = runTest(dispatcher) {
+        val api = homeApi()
+        val viewModel = viewModel(api)
+        viewModel.setState(retainedReady())
+        api.beforeGetSecondChatStatusResponse = { CompletableDeferred<Unit>().await() }
+
+        viewModel.openSecondChat("connection-2", "match-4", "Second")
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value is RealsRootUiState.SecondChat)
+    }
+
+    private fun openEveryEngagement(viewModel: RealsRootViewModel) {
+        viewModel.openFirstChat("match-1", "chat-1")
+        viewModel.openSecondChat("connection-2", "match-4", "Second")
+        viewModel.openVisualApproval("match-2")
+        viewModel.openScheduling("connection-1", "match-3", "Scheduling")
+        viewModel.openConnectionPartnerProfile("match-3")
+        viewModel.dismissSecondChatFromHome("connection-2")
     }
 
     private fun homeApi() = FakeRealsApi().apply {

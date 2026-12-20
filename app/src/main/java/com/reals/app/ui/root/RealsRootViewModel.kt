@@ -612,7 +612,10 @@ class RealsRootViewModel(
 
     fun openFirstChat(matchId: String, chatId: String? = null) {
         val session = when (val current = _uiState.value) {
-            is RealsRootUiState.Ready -> current.session.also { homeCoordinator.retainHomeFrom(current) }
+            is RealsRootUiState.Ready -> {
+                if (!current.home.allowsEngagementActions()) return
+                current.session.also { homeCoordinator.retainHomeFrom(current) }
+            }
             is RealsRootUiState.FirstChat -> current.session
             else -> return
         }
@@ -676,7 +679,10 @@ class RealsRootViewModel(
         partnerName: String? = null,
     ) {
         val session = when (val current = _uiState.value) {
-            is RealsRootUiState.Ready -> current.session.also { homeCoordinator.retainHomeFrom(current) }
+            is RealsRootUiState.Ready -> {
+                if (!current.home.allowsEngagementActions()) return
+                current.session.also { homeCoordinator.retainHomeFrom(current) }
+            }
             is RealsRootUiState.SecondChat -> current.session
             else -> return
         }
@@ -1085,7 +1091,7 @@ class RealsRootViewModel(
     fun openVisualApproval(matchId: String) {
         val current = _uiState.value
         val session = when (current) {
-            is RealsRootUiState.Ready -> current.session
+            is RealsRootUiState.Ready -> current.session.takeIf { current.home.allowsEngagementActions() } ?: return
             is RealsRootUiState.FirstChat -> current.session
             is RealsRootUiState.VisualApproval -> current.session
             else -> return
@@ -1157,7 +1163,7 @@ class RealsRootViewModel(
     ) {
         val current = _uiState.value
         val session = when (current) {
-            is RealsRootUiState.Ready -> current.session
+            is RealsRootUiState.Ready -> current.session.takeIf { current.home.allowsEngagementActions() } ?: return
             is RealsRootUiState.Scheduling -> current.session
             else -> return
         }
@@ -1388,7 +1394,7 @@ class RealsRootViewModel(
     fun openConnectionPartnerProfile(matchId: String) {
         val current = _uiState.value
         val session = when (current) {
-            is RealsRootUiState.Ready -> current.session
+            is RealsRootUiState.Ready -> current.session.takeIf { current.home.allowsEngagementActions() } ?: return
             is RealsRootUiState.Scheduling -> current.session
             else -> return
         }

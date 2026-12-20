@@ -1298,6 +1298,11 @@ class RealsRootViewModelPollingGuardTest {
 
 }
 
+/** Default auth fake: the TestDomain session is the live authentication session. */
+internal open class TestSessionLiveAuthRepository : FirebaseAuthRepository(ContextWrapper(null)) {
+    override fun authenticationSessionId(): String = TestDomain.session().authenticationSessionId
+}
+
 internal fun rootViewModelTestDependencies(
     api: FakeRealsApi,
     firstChatDismissalStore: com.reals.app.data.preferences.InMemoryFirstChatUnansweredSuggestionDismissalStore =
@@ -1307,7 +1312,8 @@ internal fun rootViewModelTestDependencies(
         val context = ContextWrapper(null)
         val tokenProvider = FakeAuthTokenProvider()
         val apiExecutor = testApiExecutor()
-        val authRepository = authRepositoryOverride ?: FirebaseAuthRepository(context)
+        // By default the test session (TestDomain) is the live authentication, as after a real load.
+        val authRepository = authRepositoryOverride ?: TestSessionLiveAuthRepository()
         val meRepository = MeRepository(api, tokenProvider, apiExecutor)
         val profileRepository = ProfileRepository(context, api, tokenProvider, apiExecutor)
         val matchmakingRepository = MatchmakingRepository(api, tokenProvider, apiExecutor)

@@ -410,6 +410,16 @@ data class HomeUiState(
     val matchmakingSearchPhase: MatchmakingSearchUiPhase = MatchmakingSearchUiPhase.Idle,
 )
 
+/**
+ * Home-origin engagement actions (entering a first or second chat, visual review,
+ * scheduling, a partner profile, dismissing a second chat) act only on a confirmed Home:
+ * never while a Home read is in flight or reconciliation is still required (a retained or
+ * failed Home is display-only). Retry, Home surfaces, notifications and confirmed routing
+ * are not gated by this.
+ */
+internal fun HomeUiState.allowsEngagementActions(): Boolean =
+    !homeLoading && homeReconcile == HomeReconcileNeed.None
+
 enum class HomeSurface {
     Overview,
     Pending,
