@@ -364,6 +364,82 @@ class PendingVisualReviewPhotoPrefetcherTest {
     }
 
     @Test
+    fun completedIdenticalPlanIsNotFetchedAgainUntilCancelled() = runTest {
+        var fetchCalls = 0
+        val prefetcher = CoroutinePendingVisualReviewPhotoPrefetcher(imagePrefetcher = {})
+        val actions = listOf(
+            HomePendingAction.VisualReview("match-a", partner = null),
+            HomePendingAction.VisualReview("match-b", partner = null),
+        )
+        val getProfile: suspend (String) -> ApiResult<VisualProfile> = {
+            fetchCalls += 1
+            ApiResult.Success(visualProfile(it, listOf(photo("$it-1"))))
+        }
+
+        prefetcher.prefetchPendingVisualReviews(this, "user-1:profile-1", actions, getProfile)
+        testScheduler.advanceUntilIdle()
+        // Each later Home install on the Pending surface re-syncs the same plan.
+        prefetcher.prefetchPendingVisualReviews(this, "user-1:profile-1", actions, getProfile)
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, fetchCalls)
+
+        // Leaving the Pending surface cancels; a later visit warms again.
+        prefetcher.cancel()
+        prefetcher.prefetchPendingVisualReviews(this, "user-1:profile-1", actions, getProfile)
+        testScheduler.advanceUntilIdle()
+        assertEquals(4, fetchCalls)
+    }
+
+    @Test
+    fun planWithAFailedProfileReadIsRetriedOnTheNextSync() = runTest {
+        var fetchCalls = 0
+        val prefetcher = CoroutinePendingVisualReviewPhotoPrefetcher(imagePrefetcher = {})
+        val actions = listOf(HomePendingAction.VisualReview("match-a", partner = null))
+        val getProfile: suspend (String) -> ApiResult<VisualProfile> = {
+            fetchCalls += 1
+            if (fetchCalls == 1) {
+                ApiResult.Failure(ApiError.Unexpected("boom"))
+            } else {
+                ApiResult.Success(visualProfile(it, listOf(photo("$it-1"))))
+            }
+        }
+
+        prefetcher.prefetchPendingVisualReviews(this, "user-1:profile-1", actions, getProfile)
+        testScheduler.advanceUntilIdle()
+        prefetcher.prefetchPendingVisualReviews(this, "user-1:profile-1", actions, getProfile)
+        testScheduler.advanceUntilIdle()
+        prefetcher.prefetchPendingVisualReviews(this, "user-1:profile-1", actions, getProfile)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(2, fetchCalls)
+    }
+
+    @Test
+    fun planWithAFailedImageIsRetriedOnTheNextSync() = runTest {
+        var fetchCalls = 0
+        var imageCalls = 0
+        val prefetcher = CoroutinePendingVisualReviewPhotoPrefetcher(
+            imagePrefetcher = {
+                imageCalls += 1
+                if (imageCalls == 1) throw IllegalStateException("image failed")
+            },
+        )
+        val actions = listOf(HomePendingAction.VisualReview("match-a", partner = null))
+        val getProfile: suspend (String) -> ApiResult<VisualProfile> = {
+            fetchCalls += 1
+            ApiResult.Success(visualProfile(it, listOf(photo("$it-1"))))
+        }
+
+        prefetcher.prefetchPendingVisualReviews(this, "user-1:profile-1", actions, getProfile)
+        testScheduler.advanceUntilIdle()
+        prefetcher.prefetchPendingVisualReviews(this, "user-1:profile-1", actions, getProfile)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(2, fetchCalls)
+        assertEquals(2, imageCalls)
+    }
+
+    @Test
     fun firstChatOnlyPlanNeverCallsGetVisualProfile() = runTest {
         var fetchCalls = 0
         val prefetcher = CoroutinePendingVisualReviewPhotoPrefetcher(

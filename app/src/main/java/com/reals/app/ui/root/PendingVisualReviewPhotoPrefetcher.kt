@@ -3,6 +3,7 @@ package com.reals.app.ui.root
 import android.content.Context
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.request.ErrorResult
 import coil3.size.Scale
 import com.reals.app.core.network.ApiResult
 import com.reals.app.domain.model.HomePendingAction
@@ -73,6 +74,8 @@ internal class CoroutinePendingVisualReviewPhotoPrefetcher(
 ) : PendingVisualReviewPhotoPrefetcher {
     private var activeJob: Job? = null
     private var activePlanKey: String? = null
+    /** The last plan that ran to completion with no failed read; reset by [cancel]. */
+    private var completedPlanKey: String? = null
     private var generation = 0L
 
     override fun prefetchPendingVisualReviews(
@@ -93,13 +96,17 @@ internal class CoroutinePendingVisualReviewPhotoPrefetcher(
 
         val planKey = pendingVisualReviewPrefetchPlanKey(sessionScopeKey, matchIds)
         if (activePlanKey == planKey && activeJob?.isActive == true) return
+        // Every Home install re-syncs the plan; an identical plan that already completed
+        // cleanly has nothing left to warm.
+        if (completedPlanKey == planKey) return
 
         activeJob?.cancel()
         generation += 1
         val planGeneration = generation
         activePlanKey = planKey
+        completedPlanKey = null
         val job = scope.launch {
-            runVisualReviewPhotoPrefetchPipeline(
+            val clean = runVisualReviewPhotoPrefetchPipeline(
                 matchIds = matchIds,
                 maxConcurrency = maxProfileConcurrency,
                 maxImageConcurrency = maxImageConcurrency,
@@ -107,6 +114,7 @@ internal class CoroutinePendingVisualReviewPhotoPrefetcher(
                 planGeneration = planGeneration,
                 getVisualProfile = getVisualProfile,
             )
+            if (clean && planGeneration == generation) completedPlanKey = planKey
         }
         activeJob = job
         job.invokeOnCompletion {
@@ -121,6 +129,7 @@ internal class CoroutinePendingVisualReviewPhotoPrefetcher(
         activeJob?.cancel()
         activeJob = null
         activePlanKey = null
+        completedPlanKey = null
     }
 
     private suspend fun runVisualReviewPhotoPrefetchPipeline(
@@ -130,7 +139,8 @@ internal class CoroutinePendingVisualReviewPhotoPrefetcher(
         maxPhotos: Int,
         planGeneration: Long,
         getVisualProfile: suspend (String) -> ApiResult<VisualProfile>,
-    ) = coroutineScope {
+    ): Boolean = coroutineScope {
+        var anyFailure = false
         val profileResults = Channel<PendingVisualReviewProfilePhotos?>(Channel.UNLIMITED)
         val imageSemaphore = Semaphore(maxImageConcurrency.coerceAtLeast(1))
         val profileJobs = mutableListOf<Job>()
@@ -154,7 +164,7 @@ internal class CoroutinePendingVisualReviewPhotoPrefetcher(
                     } catch (exception: CancellationException) {
                         throw exception
                     } catch (_: Throwable) {
-                        Unit
+                        anyFailure = true
                     }
                 }
             }
@@ -202,6 +212,8 @@ internal class CoroutinePendingVisualReviewPhotoPrefetcher(
             if (profilePhotos != null) {
                 discoveredProfiles += profilePhotos
                 profilePhotos.photos.firstOrNull()?.let(::scheduleImagePrefetch)
+            } else {
+                anyFailure = true
             }
             launchNextProfileFetches()
         }
@@ -224,6 +236,7 @@ internal class CoroutinePendingVisualReviewPhotoPrefetcher(
             profileJobs.filter { it.isActive }.forEach { it.cancel() }
         }
         imageJobs.joinAll()
+        !anyFailure && planGeneration == generation
     }
 }
 
@@ -265,7 +278,7 @@ internal class AndroidPendingVisualReviewPhotoPrefetcher(
             displayUrl = displayUrl,
         )
         if (imageLoader.memoryCache?.get(memoryCacheKey) != null) return
-        imageLoader.execute(
+        val result = imageLoader.execute(
             profilePhotoImageRequest(
                 context = appContext,
                 photo = photo,
@@ -275,6 +288,8 @@ internal class AndroidPendingVisualReviewPhotoPrefetcher(
                 scale = Scale.FILL,
             )
         )
+        // Reported to the pipeline so the plan is not treated as completed and is retried.
+        if (result is ErrorResult) throw IllegalStateException("Visual review photo prefetch failed")
     }
 }
 
