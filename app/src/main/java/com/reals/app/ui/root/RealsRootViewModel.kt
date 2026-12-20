@@ -658,6 +658,10 @@ class RealsRootViewModel(
     fun closeFirstChat() {
         val current = _uiState.value as? RealsRootUiState.FirstChat ?: return
         current.audioDraft?.deleteFile()
+        // An in-flight silent refresh would still send its remaining reads, whose result is
+        // discarded once the chat is gone.
+        silentFirstChatRefreshJob?.cancel()
+        silentFirstChatRefreshJob = null
         viewModelScope.launch {
             homeCoordinator.returnHome(current.session)
         }
@@ -986,6 +990,8 @@ class RealsRootViewModel(
         val current = _uiState.value as? RealsRootUiState.SecondChat ?: return
         if (!current.canReturnHomeNow()) return
         current.audioDraft?.deleteFile()
+        silentSecondChatRefreshJob?.cancel()
+        silentSecondChatRefreshJob = null
         viewModelScope.launch {
             homeCoordinator.returnHome(current.session)
         }
