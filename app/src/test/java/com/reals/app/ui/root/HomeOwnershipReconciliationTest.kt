@@ -1,5 +1,6 @@
 package com.reals.app.ui.root
 
+import com.reals.app.core.network.ApiError
 import com.reals.app.data.dto.HomeMatchmakingResponseDto
 import com.reals.app.data.dto.HomeResponseDto
 import com.reals.app.data.dto.HomeSnapshotProfileResponseDto
@@ -965,7 +966,74 @@ class HomeOwnershipReconciliationTest {
         assertEquals(1, openedFirstChats.size)
     }
 
+    // -- Retry presentation -----------------------------------------------------------------
+
+    @Test
+    fun `manual retry keeps the previous error visible until the read resolves`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 9)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val previous = ApiError.Network("offline")
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3).withHomeError(previous))
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        val retrying = state.value as RealsRootUiState.Ready
+        assertTrue(retrying.home.homeLoading)
+        assertEquals(previous, retrying.home.homeError)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(false, ready.home.homeLoading)
+        assertNull(ready.home.homeError)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
+    }
+
+    @Test
+    fun `failed manual retry replaces the previous error`() = runTest {
+        val api = FakeRealsApi().apply { homeSnapshotResponseQueue += backendErrorResponse(500, "SERVER_ERROR") }
+        val state = MutableStateFlow<RealsRootUiState>(readyWith(version = 3).withHomeError(ApiError.Network("offline")))
+
+        coordinator(api, state, this).refreshHomeState()
+        advanceUntilIdle()
+
+        val ready = state.value as RealsRootUiState.Ready
+        assertEquals(false, ready.home.homeLoading)
+        assertTrue(ready.home.homeError is ApiError.Backend)
+    }
+
+    @Test
+    fun `queue recovery retry keeps the previous error until both reads agree`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 4)
+            queueStatusResponse = Response.success(TestDtos.queueStatus(inQueue = false))
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val previous = ApiError.Network("offline")
+        val state = MutableStateFlow<RealsRootUiState>(
+            readyWith(version = 3, reconcile = HomeReconcileNeed.Queue).withHomeError(previous),
+        )
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        runCurrent()
+        assertEquals(previous, (state.value as RealsRootUiState.Ready).home.homeError)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val ready = state.value as RealsRootUiState.Ready
+        assertNull(ready.home.homeError)
+        assertEquals(HomeReconcileNeed.None, ready.home.homeReconcile)
+    }
+
     // -- Helpers ------------------------------------------------------------------------------
+
+    private fun RealsRootUiState.Ready.withHomeError(error: ApiError) = copy(home = home.copy(homeError = error))
 
     private val location = SearchLocationInput(latitude = -34.6, longitude = -58.4, accuracyMeters = 50)
 

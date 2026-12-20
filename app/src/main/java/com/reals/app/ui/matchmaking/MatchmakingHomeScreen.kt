@@ -661,7 +661,8 @@ private fun MatchmakingIdleScreen(
                             contentColor = MaterialTheme.colorScheme.primary,
                         ),
                     ) {
-                        Text(if (homeLoading) "Preparando búsqueda..." else "Buscar chat")
+                        // Disabled while Home loads; the search's own progress has its own screen.
+                        Text("Buscar chat")
                     }
                     if (showManualLocationFallback) {
                         OutlinedButton(
