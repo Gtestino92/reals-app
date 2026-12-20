@@ -231,11 +231,15 @@ internal class HomeCoordinator(
         if (start.home.hasForegroundHomeWork()) return
         if (!isSessionCurrent(start.session)) return
         val generation = homeGeneration
+        val startNavigation = start.homeNavigation()
+        // Sticky across ownership checks: once one sees changed navigation, the result is data only.
+        var navigatedAway = false
         fun owned(): RealsRootUiState.Ready? {
             val latest = uiState.value as? RealsRootUiState.Ready ?: return null
             if (generation != homeGeneration || !isSessionCurrent(start.session)) return null
             if (!latest.session.sameProfileOwner(start.session)) return null
             if (latest.home.hasForegroundHomeWork()) return null
+            if (latest.homeNavigation() != startNavigation) navigatedAway = true
             return latest
         }
 
@@ -271,6 +275,7 @@ internal class HomeCoordinator(
                     autoNavigateEngagements = current.home.screenModel?.matchmaking?.inQueue == true,
                     // A confirmed read resolves a failed Home read, but never an uncertain queue write.
                     reconcile = current.home.homeReconcile.afterConfirmedHomeRead(),
+                    mayEnterEngagement = !navigatedAway,
                 )
 
                 // The retained Home is known to be stale: keep it visible but unconfirmed.
@@ -992,7 +997,8 @@ internal class HomeCoordinator(
     /**
      * Installs a confirmed snapshot and routes from it. Callers check ownership first;
      * automatic engagement entry is allowed only when no reconciliation remains. [operation]
-     * is null only for a silent poll, which installs onto the latest state itself.
+     * is null only for a silent poll, which installs onto the latest state itself and passes
+     * [mayEnterEngagement] false once same-owner navigation changed during the poll.
      */
     private suspend fun publishHomeSuccess(
         operation: HomeOperation?,
@@ -1001,6 +1007,7 @@ internal class HomeCoordinator(
         autoNavigateEngagements: Boolean,
         reconcile: HomeReconcileNeed = HomeReconcileNeed.None,
         error: ApiError? = null,
+        mayEnterEngagement: Boolean = true,
     ) {
         routeFromHomeScreenModel(
             operation = operation,
@@ -1011,6 +1018,7 @@ internal class HomeCoordinator(
                 error = error,
             ),
             autoNavigateEngagements = autoNavigateEngagements && reconcile == HomeReconcileNeed.None,
+            mayEnterEngagement = mayEnterEngagement,
         )
     }
 
@@ -1075,16 +1083,22 @@ internal class HomeCoordinator(
 
     /**
      * Publishes [ready] (merged onto the latest Ready state by [operation]) or leaves Home
-     * for an engagement. Once the user navigated elsewhere or a cancellation is pending for
-     * [operation], it never enters an engagement (not even a pending first chat, which
-     * otherwise opens regardless of [autoNavigateEngagements]); the engagement stays on Home.
+     * for an engagement. The engagement gate is independent of [autoNavigateEngagements]
+     * (a pending first chat otherwise opens regardless of it): no engagement is entered
+     * while [ready] still requires Home or Queue reconciliation, once the user navigated
+     * elsewhere or a cancellation is pending for [operation], or when the caller passes
+     * [mayEnterEngagement] false (a silent poll superseded by navigation). The engagement
+     * then stays visible on Home. Profile-status routing is not gated.
      */
     private suspend fun routeFromHomeScreenModel(
         operation: HomeOperation?,
         ready: RealsRootUiState.Ready,
         autoNavigateEngagements: Boolean,
+        mayEnterEngagement: Boolean = true,
     ) {
-        val mayEnterEngagement = operation?.canEnterEngagementAutomatically() != false
+        val engagementAllowed = mayEnterEngagement &&
+            ready.home.homeReconcile == HomeReconcileNeed.None &&
+            operation?.canEnterEngagementAutomatically() != false
         fun stayHome() {
             if (operation != null) operation.publish(ready) else uiState.value = ready
             (uiState.value as? RealsRootUiState.Ready)?.let(::syncPendingVisualReviewPhotoPrefetch)
@@ -1100,7 +1114,7 @@ internal class HomeCoordinator(
             return
         }
 
-        if (!mayEnterEngagement) {
+        if (!engagementAllowed) {
             stayHome()
             return
         }
