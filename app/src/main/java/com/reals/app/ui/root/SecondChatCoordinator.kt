@@ -680,8 +680,12 @@ internal sealed interface SecondChatActionResult {
 }
 
 private fun ApiError.isSecondChatAudioLifecycleConflict(): Boolean =
-    isAudioPolicyConflict() ||
-        this is ApiError.Backend &&
+    isAudioPolicyConflict() || isSecondChatWriteLifecycleConflict()
+
+/** HTTP 409 whose code says the Second Chat lifecycle changed under an ordinary write. */
+internal fun ApiError.isSecondChatWriteLifecycleConflict(): Boolean =
+    this is ApiError.Backend &&
+        statusCode == 409 &&
         backendErrorCode in setOf(
             BackendErrorCode.ChatNotAvailable,
             BackendErrorCode.SecondChatExpired,

@@ -268,6 +268,32 @@ internal object ChatMessageActionHandler {
         optimisticMessages = current.optimisticMessages.withoutOptimisticMessage(localId),
     )
 
+    /**
+     * Retry of a failed Second Chat text message, under the same gates as a new send (busy state and B1
+     * writability). Null when refused: the failed message, its content and every draft stay exactly as they are.
+     */
+    fun prepareSecondChatTextRetry(
+        current: RealsRootUiState.SecondChat,
+        localId: String,
+    ): SecondChatTextRetryPreparation? {
+        if (current.loading || current.refreshing || current.sending || current.audioUpload.uploading || current.actionLoading) {
+            return null
+        }
+        if (current.lifecycle.status != null && !current.lifecycle.timingPresentation().writable) return null
+        if (current.chat == null) return null
+        val failed = current.optimisticMessages.firstOrNull { it.localId == localId } ?: return null
+        if (failed.messageType != OptimisticOutgoingMessageType.Text) return null
+        return SecondChatTextRetryPreparation(
+            pendingState = current.copy(
+                optimisticMessages = current.optimisticMessages.markOptimisticMessageSending(localId),
+                sending = true,
+                error = null,
+                message = null,
+            ),
+            failedMessage = failed,
+        )
+    }
+
     fun prepareFirstChatReaction(
         current: RealsRootUiState.FirstChat,
         messageId: String,
@@ -309,7 +335,8 @@ internal object ChatMessageActionHandler {
             current.loading ||
             current.actionLoading ||
             current.manualBlock.loading ||
-            !current.lifecycle.timingPresentation().genuinelyActive
+            // Writable, not merely active: a reaction is an ordinary write (B1).
+            !current.lifecycle.timingPresentation().writable
         ) {
             return ChatReactionPreparation.Ignored
         }
@@ -497,6 +524,11 @@ internal sealed interface ChatAudioSendPreparation<out T> {
 
     data object Ignored : ChatAudioSendPreparation<Nothing>
 }
+
+internal data class SecondChatTextRetryPreparation(
+    val pendingState: RealsRootUiState.SecondChat,
+    val failedMessage: OptimisticOutgoingMessage,
+)
 
 internal sealed interface ChatReactionPreparation<out T> {
     data class Accepted<T>(

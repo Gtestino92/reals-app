@@ -334,7 +334,7 @@ fun ChatScreen(
         !loadingChatAction &&
             when (chat?.chatType) {
                 ChatType.FirstChat -> firstChatPolicy.canSendMessages
-                ChatType.SecondChat -> canChat && secondChatTiming?.genuinelyActive == true
+                ChatType.SecondChat -> canChat && secondChatTiming?.writable == true
                 is ChatType.Unknown,
                 null -> false
             }
@@ -674,7 +674,8 @@ fun ChatScreen(
                 onReplyToMessage = { message ->
                     message.toReplyDraftOrNull(currentUserId)?.let { replyDraft = it }
                 },
-                canRetryFailedTextMessages = firstChatPolicy.canRetryFailedTextMessages,
+                canRetryFailedTextMessages = firstChatPolicy.canRetryFailedTextMessages &&
+                    (chat?.chatType != ChatType.SecondChat || secondChatTiming?.writable == true),
                 playbackState = audioSession.playbackState,
                 onPlayAudio = audioSession::playRemoteMessage,
                 onPauseAudio = audioSession::pauseAudio,

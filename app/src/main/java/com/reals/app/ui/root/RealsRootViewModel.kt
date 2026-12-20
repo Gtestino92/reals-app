@@ -905,14 +905,10 @@ class RealsRootViewModel(
 
     fun retrySecondChatMessage(localId: String) {
         val current = _uiState.value as? RealsRootUiState.SecondChat ?: return
-        val failedMessage = current.optimisticMessages.firstOrNull { it.localId == localId } ?: return
-        if (failedMessage.messageType != OptimisticOutgoingMessageType.Text) return
-        val retrying = current.copy(
-            optimisticMessages = current.optimisticMessages.markOptimisticMessageSending(localId),
-            sending = true,
-            error = null,
-            message = null,
-        )
+        // Refused (busy or not writable): nothing changes, so the failed message and drafts are preserved.
+        val preparation = ChatMessageActionHandler.prepareSecondChatTextRetry(current, localId) ?: return
+        val failedMessage = preparation.failedMessage
+        val retrying = preparation.pendingState
         val instanceKey = retrying.expiryKey()
         _uiState.value = retrying
         viewModelScope.launch {
@@ -2348,6 +2344,12 @@ class RealsRootViewModel(
         )
         installChatResult(rolledBack)
         if (error.isBlockedMediaConflict()) reconcileMediaConflict(latest.historyOwner)
+        // A lifecycle 409 means the chat moved on: reconcile through the guarded silent status refresh.
+        if (error.isSecondChatWriteLifecycleConflict()) {
+            val newest = _uiState.value as? RealsRootUiState.SecondChat ?: return
+            if (newest.matches(instanceKey)) refreshSecondChat(silent = true)
+            return
+        }
         if ((error as? ApiError.Backend)?.backendErrorCode != BackendErrorCode.ChatMessageReactionNotAvailable) return
 
         val messagesResult = secondChatCoordinator.reconcileMessagesForReactions(rolledBack)

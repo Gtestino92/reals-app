@@ -925,6 +925,135 @@ class SecondChatTimingPresentationTest {
     }
 
     @Test
+    fun `writable predicate pauses at exact claim no-show and inactivity deadlines but not for expired completion`() {
+        fun writable(
+            request: SecondChatResolutionRequest? = null,
+            noShow: SecondChatResolutionRequest? = null,
+            inactivityClosesAt: String? = null,
+            nowMillis: Long = 5_000L,
+        ) = status(
+            serverTime = "2026-06-18T21:10:00Z",
+            absoluteExpiresAt = "2026-06-18T22:00:00Z",
+            activeResolutionRequest = request,
+            activeNoShowClaim = noShow,
+            inactivityClosesAt = inactivityClosesAt,
+        ).secondChatTimingPresentation(statusReceivedAtMillis = 5_000L, nowMillis = nowMillis).writable
+
+        fun claim(type: String, expiresAt: String) =
+            TestDtos.secondChatResolutionRequest(type = type, expiresAt = expiresAt).toDomain()
+
+        assertTrue(writable())
+        // Deadline equal to the synchronized now: due, so writes pause.
+        assertFalse(writable(request = claim("PARTNER_INACTIVITY", "2026-06-18T21:10:00Z")))
+        assertFalse(writable(noShow = claim("PARTNER_NO_SHOW", "2026-06-18T21:10:00Z")))
+        assertFalse(writable(inactivityClosesAt = "2026-06-18T21:10:00Z"))
+        // One millisecond before each deadline: still writable.
+        assertTrue(writable(request = claim("PARTNER_INACTIVITY", "2026-06-18T21:10:00.001Z")))
+        assertTrue(writable(noShow = claim("PARTNER_NO_SHOW", "2026-06-18T21:10:00.001Z")))
+        assertTrue(writable(inactivityClosesAt = "2026-06-18T21:10:00.001Z"))
+        // ... and due once local time reaches it.
+        assertFalse(writable(inactivityClosesAt = "2026-06-18T21:10:00.001Z", nowMillis = 5_001L))
+        // An expired mutual-completion request never pauses writes.
+        assertTrue(writable(request = claim("MUTUAL_COMPLETION", "2026-06-18T21:10:00Z")))
+    }
+
+    @Test
+    fun `send reaction and failed text retry share the writable gate`() {
+        for (case in WriteCase.entries) {
+            val state = writeCaseState(case)
+            val expected = case == WriteCase.Healthy || case == WriteCase.ExpiredCompletion
+            assertEquals(
+                "send $case",
+                expected,
+                ChatMessageActionHandler.prepareSecondChatSend(state, "hola") is ChatMessageSendPreparation.Accepted,
+            )
+            assertEquals(
+                "reaction $case",
+                expected,
+                ChatMessageActionHandler.prepareSecondChatReaction(state, "partner") is ChatReactionPreparation.Accepted,
+            )
+            assertEquals("retry $case", expected, ChatMessageActionHandler.prepareSecondChatTextRetry(state, "failed-1") != null)
+        }
+    }
+
+    @Test
+    fun `refused retry and reaction leave the failed message and state untouched and send nothing`() =
+        runTest(dispatcher) {
+            for (case in listOf(WriteCase.ClaimDueAtEquality, WriteCase.InactivityDueAtEquality)) {
+                val api = FakeRealsApi()
+                val vm = viewModel(api)
+                val state = writeCaseState(case)
+                vm.setState(state)
+
+                vm.retrySecondChatMessage("failed-1")
+                assertFalse(vm.reactToSecondChatMessage("partner"))
+                advanceUntilIdle()
+
+                assertTrue(vm.uiState.value === state)
+                assertEquals(
+                    OutgoingMessageDeliveryState.Failed,
+                    (vm.uiState.value as RealsRootUiState.SecondChat).optimisticMessages.single().deliveryState,
+                )
+                assertTrue(api.calls.isEmpty())
+            }
+        }
+
+    @Test
+    fun `healthy retry sends the failed text once`() = runTest(dispatcher) {
+        val api = FakeRealsApi()
+        val vm = viewModel(api)
+        vm.setState(writeCaseState(WriteCase.Healthy))
+
+        vm.retrySecondChatMessage("failed-1")
+        vm.retrySecondChatMessage("failed-1")
+        advanceUntilIdle()
+
+        assertEquals(1, api.calls.count { it == "sendChatMessage" })
+    }
+
+    @Test
+    fun `lifecycle 409 on a reaction reconciles through one guarded status refresh`() = runTest(dispatcher) {
+        for ((code, refreshes) in listOf(
+            "SECOND_CHAT_EXPIRED" to true,
+            "CHAT_NOT_AVAILABLE" to true,
+            "CHAT_MESSAGE_REACTION_NOT_AVAILABLE" to false,
+        )) {
+            val api = FakeRealsApi().apply {
+                chatMessageReactionResponse = backendErrorResponse(409, code)
+                chatMessagesResponse = Response.success(TestDtos.chatMessagesArrayPayload(emptyList()))
+            }
+            val vm = viewModel(api)
+            vm.setState(writeCaseState(WriteCase.Healthy))
+
+            assertTrue(vm.reactToSecondChatMessage("partner"))
+            advanceUntilIdle()
+
+            assertEquals(code, if (refreshes) 1 else 0, api.calls.count { it == "getSecondChatStatus" })
+            val latest = vm.uiState.value as RealsRootUiState.SecondChat
+            assertTrue(code, latest.reaction.pendingMessageIds.isEmpty())
+        }
+    }
+
+    @Test
+    fun `lifecycle 409 for a replaced chat instance sends no refresh`() = runTest(dispatcher) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            chatMessageReactionResponse = backendErrorResponse(409, "SECOND_CHAT_EXPIRED")
+            beforePutChatMessageReactionResponse = { gate.await() }
+        }
+        val vm = viewModel(api)
+        vm.setState(writeCaseState(WriteCase.Healthy))
+
+        assertTrue(vm.reactToSecondChatMessage("partner"))
+        advanceUntilIdle()
+        vm.setState(writeCaseState(WriteCase.Healthy).copy(connectionId = "connection-2"))
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(0, api.calls.count { it == "getSecondChatStatus" })
+    }
+
+    @Test
     fun `completion request answered with a reconciled terminal outcome installs it without a pending request`() =
         runTest(dispatcher) {
             val api = FakeRealsApi().apply {
@@ -1819,6 +1948,48 @@ class SecondChatTimingPresentationTest {
 
         assertEquals(30L, state?.remainingSeconds)
         assertTrue(state?.showCountdown == true)
+    }
+
+    private enum class WriteCase { Healthy, ClaimDueAtEquality, NoShowDueAtEquality, InactivityDueAtEquality, ExpiredCompletion }
+
+    /** Received now (the handler gates read the wall clock); every deadline is equal to the server time. */
+    private fun writeCaseState(case: WriteCase): RealsRootUiState.SecondChat {
+        val serverTime = "2026-06-18T21:10:00Z"
+        val state = secondChatState(
+            lifecycle(
+                serverTime = serverTime,
+                absoluteExpiresAt = "2026-06-18T22:00:00Z",
+                receivedAtMillis = System.currentTimeMillis(),
+                activeResolutionRequest = when (case) {
+                    WriteCase.ClaimDueAtEquality -> TestDtos.secondChatResolutionRequest(
+                        type = "PARTNER_INACTIVITY", expiresAt = serverTime,
+                    ).toDomain()
+                    WriteCase.ExpiredCompletion -> TestDtos.secondChatResolutionRequest(
+                        type = "MUTUAL_COMPLETION", expiresAt = serverTime,
+                    ).toDomain()
+                    else -> null
+                },
+                activeNoShowClaim = if (case == WriteCase.NoShowDueAtEquality) {
+                    TestDtos.secondChatResolutionRequest(type = "PARTNER_NO_SHOW", expiresAt = serverTime).toDomain()
+                } else {
+                    null
+                },
+                inactivityClosesAt = if (case == WriteCase.InactivityDueAtEquality) serverTime else "2026-06-18T21:20:00Z",
+            )
+        )
+        return state.copy(
+            messages = listOf(TestDtos.chatMessage("partner", senderId = "other").toDomain()),
+            optimisticMessages = listOf(
+                OptimisticOutgoingMessage(
+                    localId = "failed-1",
+                    chatId = "chat-1",
+                    senderId = "user-1",
+                    content = "hola",
+                    createdAtMillis = 1L,
+                    deliveryState = OutgoingMessageDeliveryState.Failed,
+                )
+            ),
+        )
     }
 
     private fun viewModel(api: FakeRealsApi): RealsRootViewModel =
