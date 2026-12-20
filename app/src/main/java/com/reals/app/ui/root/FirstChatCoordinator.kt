@@ -939,12 +939,11 @@ internal class FirstChatCoordinator(
     suspend fun renewAudioUrl(
         current: RealsRootUiState.FirstChat,
         row: ChatMessage,
-        monotonicNowMillis: Long = System.nanoTime() / 1_000_000L,
     ): ChatAudioRenewal? {
         val chat = current.chat ?: return null
         return current.historyOwner.renewAudioUrl(
             dependencies.getChatAudioUrl, onHistoryChanged, onMediaConflict,
-            current.session.user.id, chat.id, row, monotonicNowMillis,
+            current.session.user.id, chat.id, row,
         )
     }
 }

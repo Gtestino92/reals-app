@@ -40,7 +40,8 @@ class ChatHistoryOwnerAudioRenewalTest {
     private val api = FakeRealsApi()
     private val repository = ChatRepository(api, testJson, FakeAuthTokenProvider(), testApiExecutor(), Dispatchers.Unconfined)
     private val getAudioUrl = GetChatAudioUrlUseCase(repository)
-    private val owner = ChatHistoryOwner()
+    private var clockMillis = 0L
+    private val owner = ChatHistoryOwner { clockMillis }
     private var conflicts = 0
 
     private suspend fun loadHistory(vararg rows: com.reals.app.data.dto.ChatMessageResponseDto): List<ChatMessage> {
@@ -49,8 +50,11 @@ class ChatHistoryOwnerAudioRenewalTest {
         return (result as com.reals.app.core.network.ApiResult.Success).value
     }
 
-    private suspend fun renewal(row: ChatMessage, nowMillis: Long = 0L): ChatAudioRenewal? =
-        owner.renewAudioUrl(getAudioUrl, {}, { conflicts++ }, USER, CHAT, row, nowMillis)
+    /** Sets the injected monotonic clock to [nowMillis] (the request start), then renews. */
+    private suspend fun renewal(row: ChatMessage, nowMillis: Long = 0L): ChatAudioRenewal? {
+        clockMillis = nowMillis
+        return owner.renewAudioUrl(getAudioUrl, {}, { conflicts++ }, USER, CHAT, row)
+    }
 
     private suspend fun renew(row: ChatMessage, nowMillis: Long = 0L): String? = renewal(row, nowMillis)?.url
 
@@ -82,7 +86,7 @@ class ChatHistoryOwnerAudioRenewalTest {
         assertNull(renew(text))
         assertNull(renew(partner.copy(chatSessionId = "chat-2")))
         assertNull(renew(partner.copy(id = " ")))
-        assertNull(owner.renewAudioUrl(getAudioUrl, {}, {}, USER, "chat-2", partner.copy(chatSessionId = "chat-2"), 0L)?.url)
+        assertNull(owner.renewAudioUrl(getAudioUrl, {}, {}, USER, "chat-2", partner.copy(chatSessionId = "chat-2"))?.url)
         assertNull(renew(owner.protect(partner.copy(historyGeneration = null), USER)))
         assertEquals(0, renewals())
 
@@ -147,6 +151,78 @@ class ChatHistoryOwnerAudioRenewalTest {
         assertNull(renew(rows[2], nowMillis = 40_000L))
         assertNull(renew(rows[0], nowMillis = 99_999L))
         assertEquals(3, renewals())
+    }
+
+    @Test
+    fun `a delayed 429 counts Retry-After from receipt while the budget stays start based`() = runTest {
+        val rows = loadHistory(
+            TestDtos.audioChatMessage("a", senderId = "other"),
+            TestDtos.audioChatMessage("b", senderId = "other"),
+        )
+        api.chatAudioUrlResponder = { _, _ -> rateLimited(retryAfter = "30") }
+        // Sent at 0, answered at 50 s: the embargo ends at 80 s, not 30 s.
+        api.beforeGetChatAudioUrlResponse = { clockMillis = 50_000L }
+        assertNull(renew(rows[0], nowMillis = 0L))
+        api.beforeGetChatAudioUrlResponse = {}
+        api.chatAudioUrlResponder = { chatId, messageId ->
+            Response.success(ChatAudioUrlResponseDto(chatId, messageId, "https://renewed.test/$messageId"))
+        }
+
+        assertNull(renew(rows[1], nowMillis = 79_999L))
+        assertEquals(1, renewals())
+        assertEquals("https://renewed.test/b", renew(rows[1], nowMillis = 80_000L))
+        // The per-message cooldown is still counted from the start of the 429 request (0 s), so it has passed.
+        assertEquals("https://renewed.test/a", renew(rows[0], nowMillis = 80_000L))
+        assertEquals(3, renewals())
+    }
+
+    @Test
+    fun `overlapping 429 responses keep the latest embargo end`() = runTest {
+        val rows = loadHistory(
+            TestDtos.audioChatMessage("a", senderId = "other"),
+            TestDtos.audioChatMessage("b", senderId = "other"),
+            TestDtos.audioChatMessage("c", senderId = "other"),
+        )
+        val gateA = CompletableDeferred<Unit>()
+        val gateB = CompletableDeferred<Unit>()
+        api.chatAudioUrlResponder = { _, messageId -> rateLimited(retryAfter = if (messageId == "a") "30" else "5") }
+        api.beforeGetChatAudioUrlResponse = { if (api.lastPathId == "$CHAT/a") gateA.await() else gateB.await() }
+
+        val a = async { renew(rows[0], nowMillis = 0L) }
+        runCurrent()
+        val b = async { renew(rows[1], nowMillis = 0L) }
+        runCurrent()
+        clockMillis = 10_000L
+        gateA.complete(Unit)
+        assertNull(a.await())
+        // The shorter, later 429 (12 s + 5 s) cannot shorten the earlier embargo (10 s + 30 s).
+        clockMillis = 12_000L
+        gateB.complete(Unit)
+        assertNull(b.await())
+
+        api.beforeGetChatAudioUrlResponse = {}
+        api.chatAudioUrlResponder = { chatId, messageId ->
+            Response.success(ChatAudioUrlResponseDto(chatId, messageId, "https://renewed.test/$messageId"))
+        }
+        assertNull(renew(rows[2], nowMillis = 39_999L))
+        assertEquals(2, renewals())
+        assertEquals("https://renewed.test/c", renew(rows[2], nowMillis = 40_000L))
+    }
+
+    @Test
+    fun `a missing Retry-After defaults to sixty seconds from receipt with an exact boundary`() = runTest {
+        val rows = loadHistory(TestDtos.audioChatMessage("a", senderId = "other"), TestDtos.audioChatMessage("b", senderId = "other"))
+        api.chatAudioUrlResponder = { _, _ -> rateLimited(retryAfter = null) }
+        api.beforeGetChatAudioUrlResponse = { clockMillis = 7_000L }
+        assertNull(renew(rows[0], nowMillis = 1_000L))
+        api.beforeGetChatAudioUrlResponse = {}
+        api.chatAudioUrlResponder = { chatId, messageId ->
+            Response.success(ChatAudioUrlResponseDto(chatId, messageId, "https://renewed.test/$messageId"))
+        }
+
+        assertNull(renew(rows[1], nowMillis = 66_999L))
+        assertEquals("https://renewed.test/b", renew(rows[1], nowMillis = 67_000L))
+        assertEquals(2, renewals())
     }
 
     @Test

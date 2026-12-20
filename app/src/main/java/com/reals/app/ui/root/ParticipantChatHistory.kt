@@ -18,7 +18,10 @@ import kotlinx.coroutines.ensureActive
 
 // Confined to the coordinator caller (Main). Each chat entry owns a new instance.
 // Playback listeners are attached only for the lifetime of the composed session.
-class ChatHistoryOwner {
+class ChatHistoryOwner(
+    /** Monotonic milliseconds for the audio-renewal bounds; injectable for deterministic tests. */
+    private val monotonicClock: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
     internal var access = CounterpartAudioAccess.UNKNOWN
         private set
     private val withdrawalListeners = mutableSetOf<() -> Unit>()
@@ -108,8 +111,9 @@ class ChatHistoryOwner {
      * Renews the read URL of one displayed audio row with `GET .../messages/{messageId}/audio-url`, for playback
      * recovery only (never preventive, never a history read). Concurrent requests for the same message share one
      * call; each message waits [AUDIO_RENEWAL_MESSAGE_COOLDOWN_MILLIS] between starts, at most
-     * [AUDIO_RENEWAL_MAX_STARTS] starts per [AUDIO_RENEWAL_WINDOW_MILLIS], and a 429 blocks every renewal until its
-     * `Retry-After` (default 60 s). There is no retry loop here; the playback controller allows one recovery per
+     * [AUDIO_RENEWAL_MAX_STARTS] starts per [AUDIO_RENEWAL_WINDOW_MILLIS] (both counted from request start), and a
+     * 429 blocks every renewal until its `Retry-After` (default 60 s) counted from the response's receipt, so a
+     * slow response does not shorten the embargo; overlapping 429s keep the latest end. There is no retry loop here; the playback controller allows one recovery per
      * attempt.
      *
      * The access header can only withdraw: RESTRICTED restricts and a missing header withholds counterpart audio
@@ -126,7 +130,6 @@ class ChatHistoryOwner {
         userId: String,
         chatId: String,
         row: ChatMessage,
-        monotonicNowMillis: Long,
     ): ChatAudioRenewal? {
         val messageId = row.id
         if (messageId.isBlank() || chatId.isBlank() || row.chatSessionId != chatId) return null
@@ -137,6 +140,7 @@ class ChatHistoryOwner {
         // The shared result was validated for the leader's row when it completed; this caller resumes later and
         // may hold a row of another generation, so it is checked again here.
         audioRenewals[messageId]?.let { shared -> return shared.await()?.takeIf { canPublishRenewal(it, row) } }
+        val monotonicNowMillis = monotonicClock()
         if (monotonicNowMillis < audioRenewalRetryAtMillis) return null
         lastAudioRenewalStart[messageId]?.let { if (monotonicNowMillis - it < AUDIO_RENEWAL_MESSAGE_COOLDOWN_MILLIS) return null }
         while (audioRenewalStarts.isNotEmpty() && monotonicNowMillis - audioRenewalStarts.first() >= AUDIO_RENEWAL_WINDOW_MILLIS) {
@@ -166,7 +170,8 @@ class ChatHistoryOwner {
                     val error = result.error
                     if (error is ApiError.Backend && error.statusCode == 429) {
                         val waitMillis = (error.retryAfterSeconds ?: AUDIO_RENEWAL_DEFAULT_RETRY_AFTER_SECONDS) * 1_000L
-                        audioRenewalRetryAtMillis = maxOf(audioRenewalRetryAtMillis, monotonicNowMillis + waitMillis)
+                        val receivedAtMillis = monotonicClock()
+                        audioRenewalRetryAtMillis = maxOf(audioRenewalRetryAtMillis, receivedAtMillis + waitMillis)
                     }
                 }
                 is ApiResult.Success -> {
