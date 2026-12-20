@@ -51,7 +51,7 @@ Compared with the same pinned Web `5ffc110` (`src/auth/AccountDeletionRecovery.t
 - **Home return skeleton.** Returning to Home from chats, Scheduling or Visual approval rebuilds Ready with a loading
   Home. Fixing it needs a cross-screen Home retention decision.
 - **Foreground loads used for automatic triggers.** The visual-advancement boundary and some notification opens use the
-  blocking Home load (spinner, disabled actions, search button labeled "Preparando búsqueda..."), and a
+  blocking Home load (spinner and disabled actions), and a
   `SECOND_CHAT_STARTED` tap while Ready rebuilds Home with a full loader. Web reloads without visual reset. Changing these
   paths affects notification routing and automatic navigation and needs its own change with routing tests.
 - **Notification preferences** show a loading state on every visit; Web retains the confirmed model per owner. See the
