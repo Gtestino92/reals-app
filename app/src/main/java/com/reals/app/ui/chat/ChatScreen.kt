@@ -605,6 +605,7 @@ fun ChatScreen(
             )
             SecondChatAbsoluteExpiryWarning(
                 visible = secondChatTiming?.showAbsoluteExpiryWarning == true,
+                remainingMillis = secondChatTiming?.remainingMillis,
             )
             SecondChatLifecyclePanel(
                 lifecycle = secondChatLifecycle,

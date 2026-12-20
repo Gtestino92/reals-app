@@ -45,14 +45,31 @@ import kotlin.time.Duration.Companion.milliseconds
 internal const val SECOND_CHAT_COMPLETION_COACHMARK_COPY =
     "Ya podés finalizar la charla de común acuerdo desde acá."
 
+/**
+ * Final-ten-minute countdown from the server-synchronized remaining time: whole minutes rounded up above one
+ * minute, then seconds. Android returns Home at the local absolute deadline, so that is stated too.
+ */
+internal fun secondChatCountdownCopy(remainingMillis: Long): String {
+    val remaining = remainingMillis.coerceAtLeast(0L)
+    val phrase = if (remaining > 60_000L) {
+        val minutes = (remaining + 59_999L) / 60_000L
+        if (minutes == 1L) "1 minuto" else "$minutes minutos"
+    } else {
+        val seconds = (remaining + 999L) / 1_000L
+        if (seconds == 1L) "1 segundo" else "$seconds segundos"
+    }
+    return "El segundo chat termina en $phrase. Al finalizar volverás a Home."
+}
+
 @Composable
 internal fun SecondChatAbsoluteExpiryWarning(
     visible: Boolean,
+    remainingMillis: Long?,
 ) {
-    if (!visible) return
+    if (!visible || remainingMillis == null) return
     FeedbackCard(
         title = "Tiempo restante",
-        message = "El segundo chat vence pronto. Al finalizar volverás a Home.",
+        message = secondChatCountdownCopy(remainingMillis),
         tone = FeedbackTone.Warning,
     )
 }

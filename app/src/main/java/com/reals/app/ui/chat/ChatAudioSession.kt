@@ -21,6 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.reals.app.domain.model.ChatAudioPolicy
+import com.reals.app.domain.model.CounterpartAudioAccess
 import com.reals.app.domain.model.ChatMessage
 import com.reals.app.domain.model.ChatMessagePresentation
 import com.reals.app.ui.root.ChatAudioDraftUiState
@@ -168,6 +169,9 @@ internal class ChatAudioSessionState internal constructor(
             audioUploading = currentInputs.uploadState.uploading,
             recordingActive = recordingStartedAtMillis != null || recordingOperationInFlight,
             loadingChatAction = currentInputs.audioActionLoading,
+            // An uncertain upload outcome or a counterpart restriction leaves the server count unsettled.
+            quotaSettled = currentInputs.uploadState.error == null &&
+                currentInputs.historyOwner?.access != CounterpartAudioAccess.RESTRICTED,
         )
 
     private val messageComposerState: MessageComposerUiState
