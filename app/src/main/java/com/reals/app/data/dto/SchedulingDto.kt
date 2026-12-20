@@ -63,3 +63,17 @@ data class NegotiationResponseDto(
     val createdAt: String,
     val updatedAt: String,
 )
+
+/**
+ * `GET /api/connections/{connectionId}/scheduling-snapshot`: one repeatable-read
+ * transaction. During `SCHEDULING_PENDING` negotiation and availability are null
+ * and proposals is empty.
+ */
+@Serializable
+data class SchedulingSnapshotResponseDto(
+    val connection: ConnectionResponseDto,
+    val negotiation: NegotiationResponseDto? = null,
+    val proposals: List<ScheduleProposalResponseDto> = emptyList(),
+    val availability: SchedulingAvailabilityResponseDto? = null,
+    val serverTime: String,
+)

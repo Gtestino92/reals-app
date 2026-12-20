@@ -51,7 +51,7 @@ class RealsRootViewModelManualBlockTest {
         )
         assertEquals(1, api.calls.count { it == "blockMatchParticipant" })
         assertEquals(listOf("match-manual"), api.blockMatchIds)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         assertFalse(api.calls.any { it == "safetyCancelChat" || it == "enqueueMatchmaking" })
     }
 
@@ -69,7 +69,7 @@ class RealsRootViewModelManualBlockTest {
         val failed = viewModel.uiState.value as RealsRootUiState.FirstChat
         assertFalse(failed.manualBlock.loading)
         assertTrue(failed.manualBlock.error is ApiError.Backend)
-        assertFalse(api.calls.contains("getHome"))
+        assertFalse(api.calls.contains("getHomeSnapshot"))
 
         viewModel.clearManualBlockError()
 
@@ -102,8 +102,7 @@ class RealsRootViewModelManualBlockTest {
         viewModel.refreshScheduling(silent = true)
         advanceUntilIdle()
 
-        assertFalse(api.calls.contains("getConnectionNegotiation"))
-        assertFalse(api.calls.contains("getConnectionProposals"))
+        assertFalse(api.calls.contains("getConnectionSchedulingSnapshot"))
     }
 
     @Test
@@ -121,7 +120,7 @@ class RealsRootViewModelManualBlockTest {
             "Esta interacción ya no está disponible. Actualizamos tu Home.",
             state.homeMessage,
         )
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         assertFalse(api.calls.contains("submitChatDecision"))
     }
 
@@ -134,7 +133,7 @@ class RealsRootViewModelManualBlockTest {
         advanceUntilIdle()
 
         assertTrue(blockedViewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(1, blockedApi.calls.count { it == "getHome" })
+        assertEquals(1, blockedApi.calls.count { it == "getHomeSnapshot" })
 
         val unrelatedApi = FakeRealsApi()
         val unrelatedViewModel = viewModel(unrelatedApi)
@@ -152,7 +151,7 @@ class RealsRootViewModelManualBlockTest {
         advanceUntilIdle()
 
         assertTrue(unrelatedViewModel.uiState.value is RealsRootUiState.Scheduling)
-        assertFalse(unrelatedApi.calls.contains("getHome"))
+        assertFalse(unrelatedApi.calls.contains("getHomeSnapshot"))
     }
 
     private fun viewModel(api: FakeRealsApi) =

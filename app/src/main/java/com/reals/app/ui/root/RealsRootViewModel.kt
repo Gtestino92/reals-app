@@ -17,6 +17,7 @@ import com.reals.app.core.time.backendInstantOrNull
 import com.reals.app.di.AppContainer
 import com.reals.app.di.RealsRootDependencies
 import com.reals.app.domain.model.ChatContinueDecision
+import com.reals.app.domain.model.LegalBootstrap
 import com.reals.app.domain.model.Chat
 import com.reals.app.domain.model.ChatDecisionState
 import com.reals.app.domain.model.ChatExitReason
@@ -76,7 +77,7 @@ class RealsRootViewModel(
     )
     private val profileEntryCoordinator = ProfileEntryCoordinator(
         getProfilePhotos = getProfilePhotosUseCase,
-        getHome = dependencies.home.getHome,
+        getHomeSnapshot = dependencies.home.getHomeSnapshot,
     )
     private val firstChatCoordinator = FirstChatCoordinator(dependencies.firstChat, ::onHistoryChanged, ::reconcileMediaConflict)
     private val secondChatCoordinator = SecondChatCoordinator(
@@ -152,7 +153,7 @@ class RealsRootViewModel(
             dependencies = dependencies.session,
             accountDependencies = dependencies.account,
             scope = viewModelScope,
-            onActiveSessionLoaded = { session -> showReadySession(session) },
+            onActiveSessionLoaded = { session, legal -> showReadySession(session, legal) },
             onReactivatedSessionLoaded = { session ->
                 showReactivatedSession(session)
             },
@@ -516,7 +517,8 @@ class RealsRootViewModel(
 
     fun openProfileManagement() {
         val current = _uiState.value as? RealsRootUiState.Ready ?: return
-        _uiState.value = current.copy(
+        // Feedback from an earlier visit is stale once management is reopened.
+        _uiState.value = current.clearProfileFeedback().copy(
             editingActiveProfile = true,
             profileManagementDestination = ProfileManagementDestination.Profile,
         )
@@ -525,7 +527,7 @@ class RealsRootViewModel(
 
     fun openSearchManagement() {
         val current = _uiState.value as? RealsRootUiState.Ready ?: return
-        _uiState.value = current.copy(
+        _uiState.value = current.clearProfileFeedback().copy(
             editingActiveProfile = true,
             profileManagementDestination = ProfileManagementDestination.Search,
         )
@@ -1183,6 +1185,7 @@ class RealsRootViewModel(
         if (schedulingOpenJob?.isActive == true) return
         homeCoordinator.cancelPendingVisualReviewPhotoPrefetch()
 
+        val generation = nextSchedulingGeneration()
         val pending = RealsRootUiState.Scheduling(
             session = session,
             connectionId = cleanConnectionId,
@@ -1190,15 +1193,13 @@ class RealsRootViewModel(
             partnerName = partnerName,
             returnHomeSurface = returnHomeSurface,
             loading = true,
+            instanceId = generation,
         )
         _uiState.value = pending
 
         val job = viewModelScope.launch {
             val result = schedulingCoordinator.refresh(pending, silent = false)
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != cleanConnectionId || latest.matchId != cleanMatchId) {
-                return@launch
-            }
+            currentSchedulingFor(generation, pending) ?: return@launch
             _uiState.value = result
         }
         schedulingOpenJob = job
@@ -1215,12 +1216,11 @@ class RealsRootViewModel(
         if (schedulingRefreshJob?.isActive == true) return
         if (silent && silentSchedulingRefreshJob?.isActive == true) return
 
-        val connectionId = current.connectionId
-        val matchId = current.matchId
+        // A read never advances the generation: any later mutation or open supersedes it.
+        val generation = schedulingGeneration
         val job = viewModelScope.launch {
             val result = schedulingCoordinator.refresh(current, silent)
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != connectionId || latest.matchId != matchId) return@launch
+            val latest = currentSchedulingFor(generation, current) ?: return@launch
             if (latest.submitting || latest.manualBlock.loading) return@launch
             _uiState.value = result
         }
@@ -1244,22 +1244,25 @@ class RealsRootViewModel(
         val current = _uiState.value as? RealsRootUiState.Scheduling ?: return
         if (current.submitting) return
 
+        // Mutation priority: reads started earlier can no longer install their results, and
+        // are cancelled so they do not block the next refresh. The write itself is never
+        // cancelled or retried.
+        schedulingRefreshJob?.cancel()
+        schedulingRefreshJob = null
         silentSchedulingRefreshJob?.cancel()
         silentSchedulingRefreshJob = null
-        val connectionId = current.connectionId
+        val generation = nextSchedulingGeneration()
         viewModelScope.launch {
             val result = schedulingCoordinator.submitProposals(
                 current.copy(submittingLabel = "Enviando horarios..."),
                 proposedDateTimes,
                 onPending = { pending ->
-                    val latest = _uiState.value as? RealsRootUiState.Scheduling
-                    if (latest?.connectionId == connectionId) {
+                    if (currentSchedulingFor(generation, current) != null) {
                         _uiState.value = pending
                     }
                 },
             )
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != connectionId) return@launch
+            currentSchedulingFor(generation, current) ?: return@launch
             _uiState.value = result
         }
     }
@@ -1269,22 +1272,25 @@ class RealsRootViewModel(
         val cleanProposalId = proposalId.trim()
         if (current.submitting || cleanProposalId.isBlank()) return
 
+        // Mutation priority: reads started earlier can no longer install their results, and
+        // are cancelled so they do not block the next refresh. The write itself is never
+        // cancelled or retried.
+        schedulingRefreshJob?.cancel()
+        schedulingRefreshJob = null
         silentSchedulingRefreshJob?.cancel()
         silentSchedulingRefreshJob = null
-        val connectionId = current.connectionId
+        val generation = nextSchedulingGeneration()
         viewModelScope.launch {
             val result = schedulingCoordinator.acceptProposal(
                 current.copy(submittingLabel = "Aceptando horario..."),
                 cleanProposalId,
                 onPending = { pending ->
-                    val latest = _uiState.value as? RealsRootUiState.Scheduling
-                    if (latest?.connectionId == connectionId) {
+                    if (currentSchedulingFor(generation, current) != null) {
                         _uiState.value = pending
                     }
                 },
             )
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != connectionId) return@launch
+            currentSchedulingFor(generation, current) ?: return@launch
             _uiState.value = result
         }
     }
@@ -1293,27 +1299,57 @@ class RealsRootViewModel(
         val current = _uiState.value as? RealsRootUiState.Scheduling ?: return
         if (current.submitting) return
 
+        // Mutation priority: reads started earlier can no longer install their results, and
+        // are cancelled so they do not block the next refresh. The write itself is never
+        // cancelled or retried.
+        schedulingRefreshJob?.cancel()
+        schedulingRefreshJob = null
         silentSchedulingRefreshJob?.cancel()
         silentSchedulingRefreshJob = null
-        val connectionId = current.connectionId
+        val generation = nextSchedulingGeneration()
         viewModelScope.launch {
             val result = schedulingCoordinator.rejectPartnerProposals(
                 current.copy(submittingLabel = "Rechazando opciones..."),
                 onPending = { pending ->
-                    val latest = _uiState.value as? RealsRootUiState.Scheduling
-                    if (latest?.connectionId == connectionId) {
+                    if (currentSchedulingFor(generation, current) != null) {
                         _uiState.value = pending
                     }
                 },
             )
-            val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return@launch
-            if (latest.connectionId != connectionId) return@launch
+            currentSchedulingFor(generation, current) ?: return@launch
             _uiState.value = result
         }
     }
 
+    /**
+     * Scheduling read/write generation. Opening a screen, closing it and every mutation
+     * advance it; reads capture it without advancing. A result installs only for the same
+     * generation, the same opened screen ([RealsRootUiState.Scheduling.instanceId]) and the
+     * same authenticated owner, even if its transport ignored cancellation. Writes are never
+     * cancelled or replayed: an obsolete write result is just not shown.
+     */
+    private var schedulingGeneration = 0L
+
+    private fun nextSchedulingGeneration(): Long {
+        schedulingGeneration += 1
+        return schedulingGeneration
+    }
+
+    private fun currentSchedulingFor(
+        generation: Long,
+        started: RealsRootUiState.Scheduling,
+    ): RealsRootUiState.Scheduling? {
+        if (generation != schedulingGeneration) return null
+        val latest = _uiState.value as? RealsRootUiState.Scheduling ?: return null
+        if (latest.instanceId != started.instanceId) return null
+        if (latest.connectionId != started.connectionId || latest.matchId != started.matchId) return null
+        if (!latest.session.sameProfileOwner(started.session)) return null
+        return latest
+    }
+
     fun closeScheduling() {
         val current = _uiState.value as? RealsRootUiState.Scheduling ?: return
+        nextSchedulingGeneration()
         schedulingOpenJob?.cancel()
         schedulingOpenJob = null
         schedulingRefreshJob?.cancel()
@@ -1325,6 +1361,7 @@ class RealsRootViewModel(
     }
 
     private fun closeSchedulingFromSystemBack(current: RealsRootUiState.Scheduling) {
+        nextSchedulingGeneration()
         schedulingOpenJob?.cancel()
         schedulingOpenJob = null
         schedulingRefreshJob?.cancel()
@@ -2353,10 +2390,22 @@ class RealsRootViewModel(
         }
     }
 
-    private suspend fun showReadySession(session: ProvisionedSession) {
+    /**
+     * [bootstrapLegal] is the one-shot legal sample from the bootstrap response that
+     * produced [session]; it replaces only this first legal gate read.
+     */
+    private suspend fun showReadySession(
+        session: ProvisionedSession,
+        bootstrapLegal: LegalBootstrap? = null,
+    ) {
         val retained = _uiState.value as? RealsRootUiState.Ready
         if (retained?.hasOpenProfileSurface() == true && retained.session.sameProfileOwner(session)) {
-            val legal = legalCoordinator.load(session, LegalResumeContext.ExistingState(retained))
+            val legal = legalCoordinator.load(
+                session = session,
+                resumeContext = LegalResumeContext.ExistingState(retained),
+                preloaded = bootstrapLegal,
+            )
+            if (!sessionCoordinator.isLoadedSessionCurrent(session)) return
             val latest = _uiState.value as? RealsRootUiState.Ready ?: return
             if (!latest.session.sameProfileOwner(session)) return
             val currentProfile = (latest.session.profileSnapshot as? ProfileSnapshot.Found)?.profile
@@ -2379,8 +2428,13 @@ class RealsRootViewModel(
             session = session,
             resumeContext = LegalResumeContext.PostSession,
             publishLoadingState = false,
+            preloaded = bootstrapLegal,
         )
     }
+
+    /** The legal read may suspend: a session whose authentication was replaced meanwhile installs nothing. */
+    private fun isLoadedSessionCurrent(session: ProvisionedSession): Boolean =
+        sessionCoordinator.isLoadedSessionCurrent(session)
 
     private suspend fun showReactivatedSession(session: ProvisionedSession) {
         enterLegalRequirements(
@@ -2423,6 +2477,7 @@ class RealsRootViewModel(
         session: ProvisionedSession,
         resumeContext: LegalResumeContext,
         publishLoadingState: Boolean = true,
+        preloaded: LegalBootstrap? = null,
     ) {
         if (publishLoadingState) {
             _uiState.value = RealsRootUiState.LegalRequirements(
@@ -2431,12 +2486,13 @@ class RealsRootViewModel(
                 loading = true,
             )
         }
-        applyLegalCoordinatorResult(
-            legalCoordinator.load(
-                session = session,
-                resumeContext = resumeContext,
-            )
+        val result = legalCoordinator.load(
+            session = session,
+            resumeContext = resumeContext,
+            preloaded = preloaded,
         )
+        if (!isLoadedSessionCurrent(session)) return
+        applyLegalCoordinatorResult(result)
     }
 
     private fun restoreLegalResumeState(resume: LegalResumeContext.ExistingState) {

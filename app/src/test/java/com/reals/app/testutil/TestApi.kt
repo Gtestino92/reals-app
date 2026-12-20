@@ -6,6 +6,8 @@ import com.reals.app.data.dto.AddProposalRequestDto
 import com.reals.app.data.dto.AffinityAnswersResponseDto
 import com.reals.app.data.dto.AffinityQuestionCatalogResponseDto
 import com.reals.app.data.dto.BanAppealResponseDto
+import com.reals.app.data.dto.BootstrapProfileDto
+import com.reals.app.data.dto.BootstrapResponseDto
 import com.reals.app.data.dto.ChatDecisionRequestDto
 import com.reals.app.data.dto.ChatExitOutcomeResponseDto
 import com.reals.app.data.dto.ChatExitRequestCreateRequestDto
@@ -22,6 +24,8 @@ import com.reals.app.data.dto.EnqueueMatchmakingRequestDto
 import com.reals.app.data.dto.FirstChatGuidanceResponseDto
 import com.reals.app.data.dto.HomeResponseDto
 import com.reals.app.data.dto.HomePendingStateResponseDto
+import com.reals.app.data.dto.HomeSnapshotResponseDto
+import com.reals.app.data.dto.HomeSnapshotProfileResponseDto
 import com.reals.app.data.dto.HomeStatusResponseDto
 import com.reals.app.data.dto.LegalDocumentActionResponseDto
 import com.reals.app.data.dto.LegalStatusResponseDto
@@ -47,6 +51,7 @@ import com.reals.app.data.dto.ReorderProfilePhotosRequestDto
 import com.reals.app.data.dto.RejectPartnerProposalsRequestDto
 import com.reals.app.data.dto.ScheduleProposalResponseDto
 import com.reals.app.data.dto.SchedulingAvailabilityResponseDto
+import com.reals.app.data.dto.SchedulingSnapshotResponseDto
 import com.reals.app.data.dto.SecondChatAttendanceResponseDto
 import com.reals.app.data.dto.SecondChatCompletionDecisionRequestDto
 import com.reals.app.data.dto.SendMessageRequestDto
@@ -212,6 +217,11 @@ class FakeRealsApi : RealsApi {
     var pingResponse: Response<PingResponseDto> = Response.success(PingResponseDto("ok"))
     var userResponse: Response<UserResponseDto> = Response.success(TestDtos.user())
     var getMeResponse: Response<UserResponseDto>? = null
+    /** Overrides the bootstrap response derived from the account, profile and legal fakes. */
+    var bootstrapResponse: Response<BootstrapResponseDto>? = null
+    var beforeGetBootstrapResponse: suspend () -> Unit = {}
+    var beforeGetMyLegalStatusResponse: suspend () -> Unit = {}
+    var beforeProvisionMeResponse: suspend () -> Unit = {}
     var banAppealResponse: Response<BanAppealResponseDto> =
         Response.success(BanAppealResponseDto(status = "AVAILABLE", banActive = true))
     var submitBanAppealResponse: Response<Unit> = Response.success(Unit)
@@ -221,6 +231,10 @@ class FakeRealsApi : RealsApi {
     var finalizeMyDeletionResponse: Response<UserResponseDto> = Response.success(TestDtos.user(status = "DELETED"))
     var homeResponse: Response<HomeResponseDto> = Response.success(TestDtos.homeWithoutPendingEngagements())
     var homeStatusResponse: Response<HomeStatusResponseDto> = Response.success(TestDtos.homeStatus())
+    /** Snapshot responses consumed in order before falling back to the derived snapshot. */
+    val homeSnapshotResponseQueue: MutableList<Response<HomeSnapshotResponseDto>> = mutableListOf()
+    var homeSnapshotReconciled: Boolean = true
+    var homeSnapshotNextRefreshAt: String? = null
     var homePendingResponse: Response<HomePendingStateResponseDto> = Response.success(TestDtos.homePending())
     var registerPushTokenResponse: Response<RegisterPushTokenResponseDto> =
         Response.success(RegisterPushTokenResponseDto(registered = true))
@@ -245,6 +259,13 @@ class FakeRealsApi : RealsApi {
     var reorderPhotosResponse: Response<List<PhotoResponseDto>> = Response.success(listOf(TestDtos.photo()))
     var photoResponse: Response<PhotoResponseDto> = Response.success(TestDtos.photo())
     var queueResponse: Response<QueueStatusResponseDto> = Response.success(TestDtos.queueStatus())
+    /** Per-call overrides of [queueResponse]: POST, DELETE and GET of the queue. */
+    var enqueueResponse: Response<QueueStatusResponseDto>? = null
+    var leaveQueueResponse: Response<QueueStatusResponseDto>? = null
+    var queueStatusResponse: Response<QueueStatusResponseDto>? = null
+    var beforeEnqueueResponse: suspend () -> Unit = {}
+    var beforeLeaveQueueResponse: suspend () -> Unit = {}
+    var beforeDismissSecondChatResponse: suspend () -> Unit = {}
     var matchResponse: Response<MatchResponseDto> = Response.success(TestDtos.match())
     var userBlockResponse: Response<UserBlockResponseDto> = Response.success(TestDtos.userBlock())
     var chatResponse: Response<ChatResponseDto> = Response.success(TestDtos.chat())
@@ -291,10 +312,53 @@ class FakeRealsApi : RealsApi {
     override suspend fun ping(): Response<PingResponseDto> = record("ping", null) { pingResponse }
 
     override suspend fun provisionMe(authorization: String): Response<UserResponseDto> =
-        record("provisionMe", authorization) { provisionMeResponse ?: userResponse }
+        record("provisionMe", authorization, beforeResponse = beforeProvisionMeResponse) {
+            provisionMeResponse ?: userResponse
+        }
 
     override suspend fun getMe(authorization: String): Response<UserResponseDto> =
         record("getMe", authorization) { getMeResponse ?: userResponse }
+
+    override suspend fun getBootstrap(authorization: String): Response<BootstrapResponseDto> =
+        record("getBootstrap", authorization, beforeResponse = beforeGetBootstrapResponse) {
+            bootstrapResponse ?: derivedBootstrapResponse()
+        }
+
+    /**
+     * Mirrors the backend composition: account as in GET /api/me (including its
+     * errors), no other field for a pending-deletion account, the owner profile
+     * summary, and legal status plus current documents. A non-404 profile failure
+     * still reports a profile so the client performs (and observes) the full read;
+     * a failing legal fake omits legal data so the client falls back to legal reads.
+     */
+    private fun derivedBootstrapResponse(): Response<BootstrapResponseDto> {
+        val accountResponse = getMeResponse ?: userResponse
+        val account = accountResponse.body()
+        if (!accountResponse.isSuccessful || account == null) {
+            val errorBody = accountResponse.errorBody()
+            val bytes = errorBody?.source()?.peek()?.readByteArray() ?: ByteArray(0)
+            return Response.error(accountResponse.code(), bytes.toResponseBody(errorBody?.contentType()))
+        }
+        if (account.status == "DELETED") {
+            return Response.success(BootstrapResponseDto(account = account))
+        }
+        val profile = profileResponse.body()
+        val bootstrapProfile = when {
+            profileResponse.isSuccessful && profile != null ->
+                BootstrapProfileDto(id = profile.id, userId = profile.userId, status = profile.status)
+            profileResponse.code() == 404 -> null
+            else -> BootstrapProfileDto(id = "unreadable-profile", userId = account.id, status = "DRAFT")
+        }
+        return Response.success(
+            BootstrapResponseDto(
+                account = account,
+                profile = bootstrapProfile,
+                legalStatus = legalStatusResponse.body()?.takeIf { legalStatusResponse.isSuccessful },
+                currentDocuments = currentLegalDocumentsResponse.body()
+                    ?.takeIf { currentLegalDocumentsResponse.isSuccessful },
+            ),
+        )
+    }
 
     override suspend fun getMyBanAppeal(authorization: String): Response<BanAppealResponseDto> =
         record("getMyBanAppeal", authorization, beforeResponse = beforeGetMyBanAppealResponse) {
@@ -318,6 +382,43 @@ class FakeRealsApi : RealsApi {
 
     override suspend fun getHome(authorization: String): Response<HomeResponseDto> =
         record("getHome", authorization, beforeResponse = beforeGetHomeResponse) { homeResponse }
+
+    override suspend fun getHomeSnapshot(authorization: String): Response<HomeSnapshotResponseDto> =
+        record("getHomeSnapshot", authorization, beforeResponse = beforeGetHomeResponse) {
+            if (homeSnapshotResponseQueue.isNotEmpty()) homeSnapshotResponseQueue.removeAt(0) else derivedHomeSnapshot()
+        }
+
+    /** Home from [homeResponse] (errors included); the baseline from [homeStatusResponse] when it succeeds. */
+    private fun derivedHomeSnapshot(): Response<HomeSnapshotResponseDto> {
+        val home = homeResponse.body()
+        if (!homeResponse.isSuccessful || home == null) {
+            val errorBody = homeResponse.errorBody()
+            val bytes = errorBody?.source()?.peek()?.readByteArray() ?: ByteArray(0)
+            return Response.error(homeResponse.code(), bytes.toResponseBody(errorBody?.contentType()))
+        }
+        val statusBefore = homeStatusResponse.body()?.takeIf { homeStatusResponse.isSuccessful }
+            ?: TestDtos.homeStatus()
+        return Response.success(
+            HomeSnapshotResponseDto(
+                home = home,
+                profile = homeSnapshotOwner(home),
+                statusBefore = statusBefore,
+                nextRefreshAt = homeSnapshotNextRefreshAt,
+                reconciled = homeSnapshotReconciled,
+            ),
+        )
+    }
+
+    /** Overrides the derived snapshot owner; by default it is the owner of [profileResponse]. */
+    var homeSnapshotOwnerOverride: HomeSnapshotProfileResponseDto? = null
+
+    /** The owner profile from [profileResponse], with the Home's profile status (null without either). */
+    fun homeSnapshotOwner(home: HomeResponseDto): HomeSnapshotProfileResponseDto? {
+        homeSnapshotOwnerOverride?.let { return it }
+        val status = home.profileStatus ?: return null
+        val profile = profileResponse.body()?.takeIf { profileResponse.isSuccessful } ?: return null
+        return HomeSnapshotProfileResponseDto(id = profile.id, userId = profile.userId, status = status)
+    }
 
     override suspend fun getHomeStatus(authorization: String): Response<HomeStatusResponseDto> =
         record("getHomeStatus", authorization, beforeResponse = beforeGetHomeStatusResponse) { homeStatusResponse }
@@ -379,7 +480,7 @@ class FakeRealsApi : RealsApi {
         record("getCurrentLegalDocuments", null) { currentLegalDocumentsResponse }
 
     override suspend fun getMyLegalStatus(authorization: String): Response<LegalStatusResponseDto> =
-        record("getMyLegalStatus", authorization) { legalStatusResponse }
+        record("getMyLegalStatus", authorization, beforeResponse = beforeGetMyLegalStatusResponse) { legalStatusResponse }
 
     override suspend fun recordMyLegalDocumentAction(
         authorization: String,
@@ -575,16 +676,18 @@ class FakeRealsApi : RealsApi {
         authorization: String,
         body: EnqueueMatchmakingRequestDto,
     ): Response<QueueStatusResponseDto> =
-        record("enqueueMatchmaking", authorization) {
+        record("enqueueMatchmaking", authorization, beforeResponse = beforeEnqueueResponse) {
             enqueueBody = body
-            queueResponse
+            enqueueResponse ?: queueResponse
         }
 
     override suspend fun leaveMatchmakingQueue(authorization: String): Response<QueueStatusResponseDto> =
-        record("leaveMatchmakingQueue", authorization) { queueResponse }
+        record("leaveMatchmakingQueue", authorization, beforeResponse = beforeLeaveQueueResponse) {
+            leaveQueueResponse ?: queueResponse
+        }
 
     override suspend fun getMatchmakingQueueStatus(authorization: String): Response<QueueStatusResponseDto> =
-        record("getMatchmakingQueueStatus", authorization) { queueResponse }
+        record("getMatchmakingQueueStatus", authorization) { queueStatusResponse ?: queueResponse }
 
     override suspend fun getMatch(
         authorization: String,
@@ -847,7 +950,52 @@ class FakeRealsApi : RealsApi {
         authorization: String,
         connectionId: String,
     ): Response<ConnectionDismissalResponseDto> =
-        record("dismissSecondChatForConnection", authorization, connectionId) { connectionDismissalResponse }
+        record(
+            "dismissSecondChatForConnection",
+            authorization,
+            connectionId,
+            beforeResponse = beforeDismissSecondChatResponse,
+        ) { connectionDismissalResponse }
+
+    /** Overrides the scheduling snapshot derived from the per-resource scheduling fakes. */
+    var schedulingSnapshotResponse: Response<SchedulingSnapshotResponseDto>? = null
+    /** Top-level clock; by default the availability clock, as the backend uses one clock for both. */
+    var schedulingSnapshotServerTime: String? = null
+
+    override suspend fun getConnectionSchedulingSnapshot(
+        authorization: String,
+        connectionId: String,
+    ): Response<SchedulingSnapshotResponseDto> =
+        record(
+            "getConnectionSchedulingSnapshot",
+            authorization,
+            connectionId,
+            beforeResponse = {
+                beforeGetConnectionNegotiationResponse()
+                beforeGetConnectionSchedulingAvailabilityResponse()
+            },
+        ) { schedulingSnapshotResponse ?: derivedSchedulingSnapshot() }
+
+    /** One transaction: any failing part fails the whole snapshot with that part's error. */
+    private fun derivedSchedulingSnapshot(): Response<SchedulingSnapshotResponseDto> {
+        val parts = listOf(connectionResponse, negotiationResponse, proposalsResponse, schedulingAvailabilityResponse)
+        parts.firstOrNull { !it.isSuccessful }?.let { failed ->
+            val errorBody = failed.errorBody()
+            val bytes = errorBody?.source()?.peek()?.readByteArray() ?: ByteArray(0)
+            return Response.error(failed.code(), bytes.toResponseBody(errorBody?.contentType()))
+        }
+        return Response.success(
+            SchedulingSnapshotResponseDto(
+                connection = connectionResponse.body()!!,
+                negotiation = negotiationResponse.body(),
+                proposals = proposalsResponse.body().orEmpty(),
+                availability = schedulingAvailabilityResponse.body(),
+                serverTime = schedulingSnapshotServerTime
+                    ?: schedulingAvailabilityResponse.body()?.serverTime
+                    ?: "2026-12-19T12:00:00Z",
+            ),
+        )
+    }
 
     override suspend fun getConnectionNegotiation(
         authorization: String,

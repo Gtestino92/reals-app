@@ -49,9 +49,10 @@ import com.reals.app.domain.usecase.GetCountriesUseCase
 import com.reals.app.domain.usecase.GetFirstChatForMatchUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetNotificationPreferencesUseCase
 import com.reals.app.domain.usecase.GetMyAffinityAnswersUseCase
@@ -61,9 +62,7 @@ import com.reals.app.domain.usecase.GetPermanentBanAppealUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
 import com.reals.app.domain.usecase.GetProfileQuestionCatalogUseCase
 import com.reals.app.domain.usecase.GetQueueStatusUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetSecondChatStatusUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
@@ -137,7 +136,7 @@ class AppContainer(context: Context) {
         SharedPreferencesFirstChatUnansweredSuggestionDismissalStore(appContext)
     private val matchRepository = MatchRepository(api, elapsedRealtimeClock, tokenProvider, apiExecutor)
     private val chatRepository = ChatRepository(api, json, tokenProvider, apiExecutor)
-    private val schedulingRepository = SchedulingRepository(api, tokenProvider, apiExecutor)
+    private val schedulingRepository = SchedulingRepository(api, tokenProvider, apiExecutor, elapsedRealtimeClock)
     private val legalRepository = LegalRepository(api, tokenProvider, apiExecutor)
     private val affinityQuestionRepository = AffinityQuestionRepository(api, tokenProvider, apiExecutor)
     private val profileQuestionRepository = ProfileQuestionRepository(api, tokenProvider, apiExecutor)
@@ -151,7 +150,8 @@ class AppContainer(context: Context) {
     val getCountriesUseCase = GetCountriesUseCase(profileRepository)
     val updateMatchFiltersUseCase = UpdateMatchFiltersUseCase(profileRepository)
     val getMeUseCase = GetMeUseCase(meRepository)
-    val getHomeUseCase = GetHomeUseCase(meRepository)
+    val getBootstrapUseCase = GetBootstrapUseCase(meRepository)
+    val getHomeSnapshotUseCase = GetHomeSnapshotUseCase(meRepository)
     val getHomeStatusUseCase = GetHomeStatusUseCase(meRepository)
     val getHomePendingUseCase = GetHomePendingUseCase(meRepository)
     val registerPushTokenUseCase = RegisterPushTokenUseCase(meRepository)
@@ -211,9 +211,7 @@ class AppContainer(context: Context) {
     val timeoutChatExitRequestUseCase = TimeoutChatExitRequestUseCase(chatRepository)
     val cancelChatUseCase = CancelChatUseCase(chatRepository)
     val safetyCancelChatUseCase = SafetyCancelChatUseCase(chatRepository)
-    val getSchedulingNegotiationUseCase = GetSchedulingNegotiationUseCase(schedulingRepository)
-    val getSchedulingProposalsUseCase = GetSchedulingProposalsUseCase(schedulingRepository)
-    val getSchedulingAvailabilityUseCase = GetSchedulingAvailabilityUseCase(schedulingRepository)
+    val getSchedulingSnapshotUseCase = GetSchedulingSnapshotUseCase(schedulingRepository)
     val submitSchedulingProposalsUseCase = SubmitSchedulingProposalsUseCase(schedulingRepository)
     val acceptSchedulingProposalUseCase = AcceptSchedulingProposalUseCase(schedulingRepository)
     val rejectPartnerSchedulingProposalsUseCase = RejectPartnerSchedulingProposalsUseCase(schedulingRepository)
@@ -235,6 +233,7 @@ class AppContainer(context: Context) {
             clearLocalSession = clearLocalSessionUseCase,
             provisionAndLoadProfile = provisionAndLoadProfileUseCase,
             getMe = getMeUseCase,
+            getBootstrap = getBootstrapUseCase,
             getPermanentBanAppeal = getPermanentBanAppealUseCase,
             submitPermanentBanAppeal = submitPermanentBanAppealUseCase,
             pushTokenRegistrationService = pushTokenRegistrationService,
@@ -270,11 +269,12 @@ class AppContainer(context: Context) {
         ),
         home = HomeFeatureDependencies(
             enqueueMatchmaking = enqueueMatchmakingUseCase,
-            getHome = getHomeUseCase,
+            getHomeSnapshot = getHomeSnapshotUseCase,
             getHomeStatus = getHomeStatusUseCase,
             getHomePending = getHomePendingUseCase,
             leaveQueue = leaveQueueUseCase,
             dismissSecondChat = dismissSecondChatForConnectionUseCase,
+            getQueueStatus = getQueueStatusUseCase,
         ),
         manualBlock = ManualBlockFeatureDependencies(
             blockMatchParticipant = blockMatchParticipantUseCase,
@@ -320,9 +320,7 @@ class AppContainer(context: Context) {
             getPartnerPersonalMessage = getPartnerPersonalMessageUseCase,
         ),
         scheduling = SchedulingFeatureDependencies(
-            getNegotiation = getSchedulingNegotiationUseCase,
-            getProposals = getSchedulingProposalsUseCase,
-            getAvailability = getSchedulingAvailabilityUseCase,
+            getSnapshot = getSchedulingSnapshotUseCase,
             submitProposals = submitSchedulingProposalsUseCase,
             acceptProposal = acceptSchedulingProposalUseCase,
             rejectPartnerProposals = rejectPartnerSchedulingProposalsUseCase,

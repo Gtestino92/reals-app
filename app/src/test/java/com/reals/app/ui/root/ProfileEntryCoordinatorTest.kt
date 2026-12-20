@@ -9,7 +9,7 @@ import com.reals.app.data.mapper.toDomain
 import com.reals.app.data.repository.MeRepository
 import com.reals.app.data.repository.ProfileRepository
 import com.reals.app.domain.model.ProfileSnapshot
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
 import com.reals.app.testutil.FakeAuthTokenProvider
 import com.reals.app.testutil.FakeRealsApi
@@ -91,7 +91,7 @@ class ProfileEntryCoordinatorTest {
         assertFalse(state.photos.loadingPhotos)
         assertEquals(listOf(1, 2), state.photos.profilePhotos.map { it.position })
         assertEquals(null, state.photos.profilePhotosError)
-        assertEquals(listOf("getHome", "getMyProfilePhotos"), api.calls)
+        assertEquals(listOf("getHomeSnapshot", "getMyProfilePhotos"), api.calls)
     }
 
     @Test
@@ -147,8 +147,8 @@ class ProfileEntryCoordinatorTest {
         result as ProfileEntryResult.LoadHome
         assertTrue(result.ready.home.homeLoading)
         assertTrue(result.autoNavigateEngagements)
-        assertEquals(listOf("getHome"), api.calls)
-        assertEquals(returnedHome.toDomain(), result.preloadedHome)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
+        assertEquals(returnedHome.toDomain(), result.preloadedHome?.home)
     }
 
     @Test
@@ -165,7 +165,7 @@ class ProfileEntryCoordinatorTest {
         )
 
         assertTrue(result is ProfileEntryResult.LoadHome)
-        assertEquals(listOf("getHome"), api.calls)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
     }
 
     @Test
@@ -183,7 +183,7 @@ class ProfileEntryCoordinatorTest {
         assertTrue(state.home.homeError is ApiError.Backend)
         assertFalse(state.photos.loadingPhotos)
         assertTrue(state.photos.profilePhotos.isEmpty())
-        assertEquals(listOf("getHome"), api.calls)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
     }
 
     @Test
@@ -196,7 +196,7 @@ class ProfileEntryCoordinatorTest {
         )
 
         assertEquals(ProfileEntryResult.AccountDeletionPendingFromBackend, result)
-        assertEquals(listOf("getHome"), api.calls)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
     }
 
     private fun inactiveProfileSession() = TestDomain.session().copy(
@@ -226,8 +226,8 @@ class ProfileEntryCoordinatorTest {
         return GetProfilePhotosUseCase(repository)
     }
 
-    private fun getHome(api: FakeRealsApi): GetHomeUseCase {
+    private fun getHome(api: FakeRealsApi): GetHomeSnapshotUseCase {
         val repository = MeRepository(api, FakeAuthTokenProvider(), testApiExecutor())
-        return GetHomeUseCase(repository)
+        return GetHomeSnapshotUseCase(repository)
     }
 }

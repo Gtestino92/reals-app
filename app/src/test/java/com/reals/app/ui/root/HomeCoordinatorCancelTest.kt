@@ -14,9 +14,10 @@ import com.reals.app.domain.model.HomeStatus
 import com.reals.app.domain.model.SearchLocationInput
 import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.LeaveQueueUseCase
 import com.reals.app.testutil.FakeAuthTokenProvider
 import com.reals.app.testutil.FakeRealsApi
@@ -57,7 +58,7 @@ class HomeCoordinatorCancelTest {
             }
         }
         val state = MutableStateFlow<RealsRootUiState>(
-            ready(phase = MatchmakingSearchUiPhase.Searching, inQueue = true),
+            ready(phase = MatchmakingSearchUiPhase.Searching, inQueue = true, homeStatusVersion = TestDtos.homeStatus().version),
         )
         val coordinator = coordinator(api, state, this)
 
@@ -77,7 +78,7 @@ class HomeCoordinatorCancelTest {
         runCurrent()
 
         assertEquals(2, api.calls.count { it == "getHomeStatus" })
-        assertEquals(0, api.calls.count { it == "getHome" })
+        assertEquals(0, api.calls.count { it == "getHomeSnapshot" })
     }
 
     @Test
@@ -141,7 +142,7 @@ class HomeCoordinatorCancelTest {
         coordinator(api, state, this).pollHomeStateSilently()
         yield()
 
-        assertEquals(listOf("getHomeStatus", "getHome"), api.calls)
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(4L, ready.home.homeStatusVersion)
         assertEquals(1, ready.home.homeState?.activeInteractionsSummary?.activeInitialCount)
@@ -167,11 +168,11 @@ class HomeCoordinatorCancelTest {
         coordinator(api, state, this).pollHomeStateSilently()
         yield()
 
-        assertEquals(listOf("getHomeStatus", "getHome"), api.calls)
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
     }
 
     @Test
-    fun `silent home poll stores first clean version without loading full home`() = runBlocking {
+    fun `silent home poll reads the full Home when the installed version is unknown`() = runBlocking {
         val api = FakeRealsApi().apply {
             homeStatusResponse = Response.success(TestDtos.homeStatus(version = 5, dirty = false))
         }
@@ -181,8 +182,10 @@ class HomeCoordinatorCancelTest {
 
         coordinator(api, state, this).pollHomeStateSilently()
         yield()
+        yield()
 
-        assertEquals(listOf("getHomeStatus"), api.calls)
+        // A Home of unknown version cannot be dated, so a clean status does not confirm it.
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(5L, ready.home.homeStatusVersion)
     }
@@ -200,7 +203,7 @@ class HomeCoordinatorCancelTest {
         coordinator(api, state, this).pollHomeStateSilently()
         yield()
 
-        assertEquals(listOf("getHomeStatus", "getHome"), api.calls)
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(6L, ready.home.homeStatusVersion)
         assertEquals(1, ready.home.homeState?.activeInteractionsSummary?.activeInitialCount)
@@ -219,7 +222,7 @@ class HomeCoordinatorCancelTest {
         coordinator(api, state, this).pollHomeStateSilently()
         yield()
 
-        assertEquals(listOf("getHomeStatus", "getHome"), api.calls)
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(7L, ready.home.homeStatusVersion)
     }
@@ -262,7 +265,7 @@ class HomeCoordinatorCancelTest {
         coordinator(api, state, this).pollHomeStateSilently()
         yield()
 
-        assertEquals(listOf("getHomeStatus", "getHome"), api.calls)
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(8L, ready.home.homeStatusVersion)
     }
@@ -298,7 +301,7 @@ class HomeCoordinatorCancelTest {
         coordinator(api, state, this).pollHomeStateSilently()
         yield()
 
-        assertEquals(listOf("getHomeStatus", "getHome"), api.calls)
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(null, ready.home.homeError)
         assertEquals(18L, ready.home.homeStatusVersion)
@@ -330,7 +333,7 @@ class HomeCoordinatorCancelTest {
         coordinator.pollHomeStateSilently()
         yield()
 
-        assertEquals(listOf("getHomeStatus", "getHome", "getHomeStatus", "getHome"), api.calls)
+        assertEquals(listOf("getHomeStatus", "getHomeSnapshot", "getHomeStatus", "getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
         assertEquals(null, ready.home.homeError)
         assertEquals(18L, ready.home.homeStatusVersion)
@@ -349,9 +352,10 @@ class HomeCoordinatorCancelTest {
         coordinator(api, state, this).refreshHomeState()
         yield()
 
-        assertEquals(listOf("getHome"), api.calls)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
         val ready = state.value as RealsRootUiState.Ready
-        assertEquals(8L, ready.home.homeStatusVersion)
+        // The new Home is installed with its own baseline version, never the previous one.
+        assertEquals(TestDtos.homeStatus().version, ready.home.homeStatusVersion)
     }
 
     @Test
@@ -480,7 +484,7 @@ class HomeCoordinatorCancelTest {
         yield()
 
         val ready = state.value as RealsRootUiState.Ready
-        assertEquals(listOf("enqueueMatchmaking", "getHome"), api.calls)
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls)
         assertEquals(false, ready.home.homeLoading)
         assertNull(ready.home.homeError)
         assertEquals(MatchmakingSearchUiPhase.Idle, ready.home.matchmakingSearchPhase)
@@ -522,7 +526,7 @@ class HomeCoordinatorCancelTest {
         getHomeStarted.await()
 
         val blocked = state.value as RealsRootUiState.Ready
-        assertEquals(listOf("enqueueMatchmaking", "getHome"), api.calls.takeLast(2))
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls.takeLast(2))
         assertEquals(false, blocked.home.homeLoading)
         assertNull(blocked.home.homeError)
         assertEquals(MatchmakingSearchUiPhase.Failed, blocked.home.matchmakingSearchPhase)
@@ -577,7 +581,7 @@ class HomeCoordinatorCancelTest {
         getHomeStarted.await()
 
         val blocked = state.value as RealsRootUiState.Ready
-        assertEquals(listOf("enqueueMatchmaking", "getHome"), api.calls.takeLast(2))
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls.takeLast(2))
         assertNull(blocked.home.homeError)
         assertEquals("ACTIVE_CONNECTION_LIMIT_REACHED", blocked.home.screenModel?.matchmaking?.blockedReason?.code)
         assertEquals(null, blocked.home.screenModel?.matchmaking?.blockedReason?.nextAvailableAt)
@@ -675,7 +679,7 @@ class HomeCoordinatorCancelTest {
         getHomeStarted.await()
 
         val blocked = state.value as RealsRootUiState.Ready
-        assertEquals(listOf("enqueueMatchmaking", "getHome"), api.calls.takeLast(2))
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls.takeLast(2))
         assertNull(blocked.home.homeMessage)
         assertEquals("ACTIVE_MATCH_LIMIT_REACHED", blocked.home.matchmakingBlockedReason?.backendCode())
         assertEquals("ACTIVE_MATCH_LIMIT_REACHED", blocked.home.screenModel?.matchmaking?.blockedReason?.code)
@@ -728,7 +732,7 @@ class HomeCoordinatorCancelTest {
         getHomeStarted.await()
 
         val blocked = state.value as RealsRootUiState.Ready
-        assertEquals(listOf("enqueueMatchmaking", "getHome"), api.calls.takeLast(2))
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls.takeLast(2))
         assertNull(blocked.home.homeMessage)
         assertEquals("ACTIVE_CONNECTION_LIMIT_REACHED", blocked.home.matchmakingBlockedReason?.backendCode())
         assertEquals("ACTIVE_CONNECTION_LIMIT_REACHED", blocked.home.screenModel?.matchmaking?.blockedReason?.code)
@@ -781,7 +785,7 @@ class HomeCoordinatorCancelTest {
         getHomeStarted.await()
 
         val blocked = state.value as RealsRootUiState.Ready
-        assertEquals(listOf("enqueueMatchmaking", "getHome"), api.calls.takeLast(2))
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot"), api.calls.takeLast(2))
         assertNull(blocked.home.homeMessage)
         assertEquals("VISUAL_ADVANCEMENT_LIMIT_REACHED", blocked.home.matchmakingBlockedReason?.backendCode())
         assertEquals("VISUAL_ADVANCEMENT_LIMIT_REACHED", blocked.home.screenModel?.matchmaking?.blockedReason?.code)
@@ -822,11 +826,14 @@ class HomeCoordinatorCancelTest {
         coordinator.reenterMatchmakingOrLoadHome(TestDomain.session())
 
         val ready = state.value as RealsRootUiState.Ready
-        assertEquals(listOf("enqueueMatchmaking", "getHome"), api.calls.takeLast(2))
+        // A 500 does not prove the automatic re-entry failed: reconcile, never replay.
+        assertEquals(listOf("enqueueMatchmaking", "getHomeSnapshot", "getMatchmakingQueueStatus"), api.calls.takeLast(3))
+        assertEquals(2, api.calls.count { it == "enqueueMatchmaking" }) // priming + one re-entry, no replay
         assertEquals(
             "Aprobaste el chat. No pudimos volver a iniciar la búsqueda automáticamente.",
             ready.home.homeMessage,
         )
+        assertEquals(HomeReconcileNeed.Queue, ready.home.homeReconcile)
     }
 
     private fun coordinator(
@@ -843,11 +850,12 @@ class HomeCoordinatorCancelTest {
             uiState = state,
             dependencies = HomeFeatureDependencies(
                 enqueueMatchmaking = EnqueueMatchmakingUseCase(matchmakingRepository),
-                getHome = GetHomeUseCase(meRepository),
+                getHomeSnapshot = GetHomeSnapshotUseCase(meRepository),
                 getHomeStatus = GetHomeStatusUseCase(meRepository),
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),
                 dismissSecondChat = DismissSecondChatForConnectionUseCase(chatRepository),
+                getQueueStatus = GetQueueStatusUseCase(matchmakingRepository),
             ),
             scope = scope,
             onOpenFirstChat = { _, _, _ -> },

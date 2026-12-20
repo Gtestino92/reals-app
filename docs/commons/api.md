@@ -36,7 +36,7 @@ are intentionally deferred.
 - `POST /api/auth/password-reset`: public Firebase-bearer-optional password reset request. Body: `{ "email": "user@example.com" }`. Syntactically valid requests return `202 Accepted` with no account-existence, auth-origin, deletion-state or Firebase-delivery disclosure. App Check still applies when enforced.
   Eligible delivery is asynchronous through a bounded in-memory executor; `202` does not guarantee email delivery. Saturation, failure or shutdown can lose requests without changing the response. See `docs/security-mvp.md` for limits and shutdown semantics.
 - `GET /api/me`: fetch the authenticated user.
-- `GET /api/me/bootstrap` returns `account` as in `GET /api/me`, nullable `profile` (id, userId, status, countryCode), `legalStatus` and `currentDocuments` (the existing legal response objects). Status and definitions use the same configured document versions. An unprovisioned Firebase identity receives the existing 403 ACCESS_DENIED. Web must use the explicit provisioning flow. A pending-deletion account receives its recovery timestamps and null for all three other fields.
+- `GET /api/me/bootstrap` returns `account` as in `GET /api/me`, nullable `profile` (id, userId, status, countryCode, phoneVerified), `legalStatus` and `currentDocuments` (the existing legal response objects). Status and definitions use the same configured document versions. An unprovisioned Firebase identity receives the existing 403 ACCESS_DENIED. Web must use the explicit provisioning flow. A pending-deletion account receives its recovery timestamps and null for all three other fields.
 - `GET /api/me/home/snapshot` returns the full `home`, nullable owner `profile` (id, userId, status, displayName), `statusBefore` (the Home status response sampled before projection), nullable projected `nextRefreshAt` and Boolean `reconciled`. A matching baseline version allows the database update to clear dirty and replace the refresh boundary. On a version mismatch the update preserves the newer row. The returned status always describes the baseline, including its original deadline.
 - Web startup should fetch bootstrap, handle recovery, provisioning and required legal actions, then fetch the snapshot when eligible for Home. Use both refresh boundaries and the baseline server time in the existing deadline handling. On failed reconciliation recheck status before treating Home as current. Ordinary startup falls from seven GETs across five stages to two GETs across two stages. This removes repeated authenticated request checks, a separate status lookup, the extra owner profile fetch and editor photo lookups. Verify statement counts and cold/warm startup timing in DEV after Web integration, including time before the first request.
 - `GET /api/me/home`: fetch the authenticated user's current app state for home/navigation. Includes profile status, matchmaking availability, active interaction counts, pending actions, next steps and passive notices. Home is an explicit navigation contract; clients should not infer actions from raw match or connection states.
@@ -540,7 +540,7 @@ queue entry has become an active match. Do not infer match/chat ids locally.
 ## Matches
 
 - `GET /api/matches/{matchId}`: fetch match details and linked connection id if present. Includes `visualExpiresAt` when a visual review deadline exists for the match.
-- `GET /api/matches/{matchId}/chat`: fetch active first chat for match. Includes `partner`, `myDecision`, `partnerDecision`, `expiresAt`, `inactivityExpiresAt`, `serverTime` and nullable `guidance` metadata. New first chats initialize guidance; legacy rows may return `guidance = null`. `inactivityExpiresAt = null` while exactly one participant has approved and the other remains pending. Clients may use `serverTime` as an advisory backend clock snapshot for first-chat countdown and suggestion UX; the backend remains authoritative for mutations and expiration decisions, and does not own suggestion visibility or local dismissal.
+- `GET /api/matches/{matchId}/chat`: fetch active first chat for match. Includes `partner`, `myDecision`, `partnerDecision`, `expiresAt`, `inactivityExpiresAt`, `serverTime` and nullable `guidance` metadata. New first chats initialize guidance; legacy rows may return `guidance = null`. `inactivityExpiresAt = null` while exactly one participant has approved and the other remains pending. Clients may use `serverTime` as an advisory backend clock snapshot for first-chat countdown and suggestion UX; the backend remains authoritative for mutations and expiration decisions, and does not own suggestion visibility or local dismissal. Optional `favoriteSong` (Song shape) is the partner's favorite song disclosed to the requesting participant only; it is omitted when not disclosed, and clients treat absent and `null` alike. Both participants become eligible together at the shared guidance transition, derived from current guidance: `questionOrdinal > 1` or `completed = true` (each requires both participants' next requests; in a single-question configuration shared completion is the equivalent). One participant's pending request on the first question (`myNextRequested = true`) authorizes neither side. Failed or repeated next requests change nothing; `guidance = null` never discloses. It is also withheld unless, at `serverTime`, the chat is an `ACTIVE` first chat with no due absolute-timeout or inactivity outcome (`serverTime >= deadline` is due), the match is `CHAT_ACTIVE`, both participants have an `ACTIVE` account without an effective ban (profile activation status is not a condition: a profile moved back to `DRAFT`, for example by a photo mutation, keeps disclosure in the open chat), the pair is not blocked, the chat is not decision-only and no `MUTUAL_CANCEL` request is `PENDING`; these conditions are re-read after the song lookup, so a transition committed before it withholds the song; a chat that is terminal, already due or not the requester's returns the existing error instead. The song comes only from fresh stored metadata (as on the visual profile): a removed selection, one validated 30 days or more ago, or music being disabled yields no `favoriteSong`, and the read makes no music-provider request. The read stays side-effect free with `Cache-Control: private, no-store`.
 - `GET /api/matches/{matchId}/visual-profile`: fetch partner profile only while visual content is available. During `VISUAL_PHASE`, the visual review must exist, server time must be greater than or equal to its availability timestamp, and its `visualExpiresAt` deadline must still be in the future by server time. After `VISUAL_APPROVED`, a non-closed connection for the same match must exist and include the requester. Blocked pairs, unrelated users, `CHAT_ACTIVE`, `CHAT_REJECTED`, `VISUAL_REJECTED` and `EXPIRED` matches are denied. The response includes only partner photos whose `moderationStatus=APPROVED`, with freshly generated read URLs only for those included photos. `NEEDS_REVIEW` and `REJECTED` profile photos remain visible to owner/admin paths but are not externally visible here. The response also includes `visualExpiresAt`, `myPersonalMessageSubmitted`, partner personal-message submitted/read flags for client emphasis, `decisionRequiresPartnerPersonalMessageRead` retained temporarily as always `false`, and required `affinityIndicators: [] | [{ categoryId, title }]` containing at most three positive shared category snapshots.
   Location is exposed only as required `city` (user-declared free text) and `countryCode` (canonical uppercase ISO 3166-1 alpha-2, e.g. `AR`). These additive response fields come directly from the partner profile; existing response fields and access rules remain unchanged. They do not indicate verified residence or current search location. Coordinates, queue/search location, accuracy, distance and private matchmaking preferences are never included.
 - `POST /api/matches/{matchId}/chat-decision`: submit first-chat continuation decision. `APPROVED` is individual and requires both users to move the match to `VISUAL_PHASE`; before persisting `APPROVED`, the backend requires the configured minimum elapsed first-chat time and configured minimum confirmed messages from both participants. Local and dev profiles default to no approval minimums (`0` minutes and `0` messages), the shared default remains 1 minute and 3 messages per participant, and production explicitly defaults to 3 minutes and 3 messages per participant. Too-early approval returns `FIRST_CHAT_APPROVAL_TOO_EARLY`; insufficient bilateral participation returns `FIRST_CHAT_APPROVAL_PARTICIPATION_REQUIRED`. `REJECTED` remains available without those approval prerequisites. `REJECTED` while the counterpart is still pending is unilateral cancellation: it closes the first chat, moves the match to `CHAT_REJECTED`, releases locks and records first-chat unilateral-close reliability when applicable; it does not create an account ban. `REJECTED` after the counterpart already approved persists the final decision pair, finishes the chat as `FIRST_CHAT_DECISION_MISMATCH`, moves the match to `CHAT_REJECTED`, releases locks and does not create cancellation artifacts, penalties, mutual-no-spark reliability rewards or unilateral-close reliability events. Once one participant has approved and the other remains pending, only the pending participant may submit the remaining final decision. If the first-chat deadline already passed, the backend rejects with `CHAT_EXPIRED`; if the inactivity deadline already passed outside decision-only state, it rejects with `CHAT_ABANDONED`.
@@ -895,6 +895,115 @@ Signing uses persisted object coordinates without a storage HEAD. The provider c
 
 Web adoption is separate. Replace both sessions' playback-triggered full refreshes with single-message renewal. Deduplicate per audio, apply a short cooldown, avoid bursts, skip known-offline requests and respect Retry-After with bounded backoff. Allow one automatic recovery per playback attempt. Keep preventive refresh and the manual renewal button absent. Update only the requested URL and relevant security state. Preserve polling, other playback, drafts, replies and sending. Discard retired session/account/chat/message responses. Apply authoritative restrictions and existing media cleanup immediately, and prevent older ALLOWED responses from undoing newer restrictions. Distinguish connectivity failures from access denial.
 
+## Phone number verification
+
+Optional, owner-only verification accepts Firebase phone sign-in or the verified number associated with a Telegram account. Disabled by default and DEV-only; architecture, security boundary,
+key rotation and the Web handoff are in `../phone-verification.md`.
+
+Owner status and successful completion include `publicBadgeEnabled`, `activeMatchBonusMax` and `verifiedPhoneRankingBenefitAvailable`. The ranking flag requires available phone infrastructure and ACTIVE probabilistic verified-phone ranking, independently of verification and opt-in. These describe the available configuration. The maximum is a potential bonus subject to the reliability ceiling. Unavailable benefits return false for both flags and zero for the capacity bonus.
+
+`ProfileResponse` (owner reads and mutations), bootstrap's nullable profile, `FirstChatResponse.partner`, Home partner summaries, and `VisualProfileResponse` include a required boolean `phoneVerified`. It describes the projected user and is false when the badge is disabled or verification is unavailable. The visual-profile route also serves authorized partners after visual approval. Only this boolean is shared. Ordinary participant and visual reveal checks still apply.
+
+Every request uses the ordinary primary credentials (`Authorization: Bearer <primary
+Firebase ID token>` from password or Google sign-in, plus `X-Firebase-AppCheck`). A
+Firebase phone-authenticated token is never accepted in `Authorization` (`401
+UNSUPPORTED_AUTH_PROVIDER`); it is submitted only as `idToken` in the completion body.
+Any Firebase token whose verified `firebase.identities` lists a linked `phone` credential is
+rejected on every route with `401 AUTH_METHOD_NOT_ALLOWED`, including password or Google
+tokens of existing accounts; identities without a linked phone are unaffected.
+All responses, including errors, carry `Cache-Control: no-store`. Request bodies are JSON
+objects with exactly the listed properties, at most 8192 bytes.
+
+| Method/path | Request | Success |
+| --- | --- | --- |
+| `GET /api/me/phone-verification` | none | `200` `PhoneVerificationStatus` |
+| `POST /api/me/phone-verification/attempts` | `{"phoneNumber": string}` international form (`+` required; spaces, `-`, `.`, `()` allowed) | `201` `PhoneVerificationAttempt` |
+| `POST /api/me/phone-verification/attempts/{attemptId}/completion` | `{"idToken": string}` secondary-session Firebase phone ID token | `200` `PhoneVerificationStatus` |
+| `POST /api/me/phone-verification/telegram/attempts` | `{}` or `{"phoneNumber": string}` | 201 with UUID `attemptId`, offset timestamps `expiresAt` and `serverTime`, and HTTPS `authorizationUrl` |
+| `POST /api/me/phone-verification/telegram/attempts/{attemptId}/completion` | exactly {"code": string, "state": string} | 200 with full owner status |
+| `DELETE /api/me/phone-verification` | none | `204`; idempotent; allowed while the feature is disabled |
+
+For Telegram, `{}` takes the number solely from verified provider evidence. Supplying `phoneNumber` binds the attempt to its normalized digest and requires equality at completion. Explicit null, blank strings and additional keys are invalid. A numberless completion for the current number returns 200 and consumes the attempt while preserving the association, provider and verification time. Both forms share replacement authentication, quota and ownership checks.
+
+`supportedCountries` describes Firebase regions. Telegram accepts valid international numbers with a geographic region. For verified Argentine Telegram claims the server validates the mobile form with prefix 9, including when the signed number omits that prefix. For a number-bound Argentine mobile attempt, supply the international mobile form with `+549`. Client-supplied numbers follow ordinary international normalization.
+
+Owner status includes `availableProviders`, an ordered list of startable providers (FIREBASE, TELEGRAM, either alone, or empty). An association can retain a disabled provider. Both Telegram POSTs require primary Firebase authentication and verified App Check. Follow the returned URL, match the pending account and attempt, and submit the callback values once. The code accepts 1-2048 visible ASCII characters and state is 43 base64url characters. On timeout refresh status; start fresh after denial, failed exchange, or reauthentication. Existing error envelope, no-store and Retry-After conventions apply.
+
+`PhoneVerificationStatus`:
+
+```json
+{
+  "available": true,
+  "verified": true,
+  "availableProviders": ["FIREBASE"],
+  "verifiedPhoneRankingBenefitAvailable": false,
+  "publicBadgeEnabled": false,
+  "activeMatchBonusMax": 0,
+  "provider": "FIREBASE",
+  "verifiedAt": "2026-12-01T12:00:00Z",
+  "countryCode": "AR",
+  "lastDigits": "81",
+  "supportedCountries": ["AR"],
+  "recentAuthenticationRequired": true,
+  "recentAuthenticationMaxAgeSeconds": 300,
+  "attemptTtlSeconds": 600
+}
+```
+
+`available` is false when the feature is disabled, unconfigured in the environment or
+failing closed during an HMAC key transition. `provider`, `verifiedAt`, `countryCode` and
+`lastDigits` are null when `verified` is false. `recentAuthenticationRequired` is true
+when an association exists: replacing or removing it requires the primary `auth_time`
+to satisfy `now < auth_time + recentAuthenticationMaxAgeSeconds` (reauthenticate; token
+refresh does not update `auth_time`). The GET is side-effect free. A verification never
+expires by itself.
+
+`PhoneVerificationAttempt`: `{"attemptId": uuid, "phoneNumber": "+5491123456781",
+"countryCode": "AR", "expiresAt": instant, "serverTime": instant}`. Pass `phoneNumber`
+unchanged to Firebase `signInWithPhoneNumber`. The attempt is usable while
+`now < expiresAt` (expired at equality). Starting a new attempt supersedes any open one.
+After recent primary authentication, starting with the account's current normalized number
+returns HTTP 409 without consuming attempt quota, superseding an open attempt or changing
+the association or its verification time. Start never checks another account's ownership.
+
+Firebase completion derives the number from the verified token; it must match the attempt's
+number. The phone token must be fresh: `now < auth_time + 300 s` (default), must not predate
+the attempt (`auth_time >= floorToSecond(attempt creation) − 60 s`, default skew; start the
+attempt before the phone sign-in), and its Firebase sign-in event must not have been used
+before by any account. All time decisions use the server clock read after the account and
+attempt locks are acquired. On success the
+association is created or replaced atomically and the attempt is consumed.
+
+Errors use `{code, error, message}`; messages never echo numbers or tokens.
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `PHONE_VERIFICATION_DISABLED` | 409 | feature disabled (start, completion) |
+| `PHONE_VERIFICATION_UNAVAILABLE` | 503 | not configured in this environment, or key-version transition (fail closed) |
+| `PHONE_VERIFICATION_INVALID_REQUEST` | 400 | malformed body, extra or missing property, non-string or blank value |
+| `PHONE_VERIFICATION_BODY_TOO_LARGE` | 413 | body above the configured limit |
+| `PHONE_NUMBER_INVALID` | 400 | not a valid international number |
+| `PHONE_NUMBER_UNSUPPORTED_COUNTRY` | 422 | Firebase country outside `supportedCountries`, or Telegram number without a geographic region |
+| `PHONE_VERIFICATION_ATTEMPT_NOT_FOUND` | 404 | unknown attempt or another account's attempt |
+| `PHONE_VERIFICATION_ATTEMPT_EXPIRED` | 409 | `now >= expiresAt` |
+| `PHONE_VERIFICATION_ATTEMPT_STALE` | 409 | attempt completed, superseded, invalidated by removal or account deletion, or created under another key version |
+| `PHONE_PROOF_INVALID` | 422 | bad signature/project/issuer/audience, wrong sign-in provider, tenant, missing or invalid `phone_number`/`auth_time`, disabled account, provider time ahead of the server by more than 60 s |
+| `PHONE_PROOF_STALE` | 422 | token expired or revoked, `auth_time` too old (including refreshed tokens of an old sign-in), or the sign-in predates the attempt beyond the tolerance |
+| `PHONE_PROOF_IDENTITY_REJECTED` | 422 | the Firebase account is not phone-only (linked email/password/Google, email set, number changed) or is a Reals primary identity |
+| `PHONE_NUMBER_MISMATCH` | 422 | verified number differs from the attempt's number |
+| `PHONE_PROOF_ALREADY_USED` | 409 | this Firebase sign-in event was already consumed |
+| `PHONE_NUMBER_ALREADY_VERIFIED` | 409 | requested number is already verified for this account (start only) |
+| `PHONE_NUMBER_ALREADY_ASSOCIATED` | 409 | number held by another account (reported only after valid proof; never identifies the account) |
+| `PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED` | 403 | replacing or removing an association needs recent primary authentication |
+| `PHONE_VERIFICATION_RATE_LIMITED` | 429 | rolling per-account attempt quota (default 10 per 24 h); `Retry-After` integer seconds |
+| `PHONE_VERIFICATION_PROVIDER_UNAVAILABLE` | 503 | Firebase temporarily unreachable; retry while the token is fresh |
+| `RATE_LIMIT_EXCEEDED` | 429 | request bucket `phone-verification` (POST routes) or generic buckets |
+| `ACTIVE_PENALTY` / `USER_NOT_ACTIVE` | 409 | effective ban or inactive account observed under the account lock |
+
+Existing authentication, App Check, deleted-account and ban responses apply unchanged.
+Lifecycle: reversible account deletion closes open attempts and keeps the number
+reserved; restoration keeps the association; finalized deletion releases it.
+
 ## Second-chat lifecycle Web follow-ups (B1)
 
 The backend contract is sufficient for these follow-ups; no field was added. Web changes belong to the Web repository.
@@ -905,3 +1014,28 @@ The backend contract is sufficient for these follow-ups; no field was added. Web
 - Home reconciliation after a terminal state: every terminal second-chat transition, including the scheduler absolute timeout, bumps both participants' Home status version. Web should refetch Home when `/api/me/home/status` reports a newer version rather than relying on local timers. Between `timeoutAt` and the deadline-lane run (at most about 10s plus run time), Home can still show the chat as available while the chat status already disables writes. This is expected asynchronous persistence, not a Web defect.
 
 Optional additive contract (proposal only, not implemented): an `expired: Boolean` on `activeResolutionRequest`, derived from `expiresAt <= serverTime`, would save clients the timestamp comparison. The existing fields already let clients derive it, so it is deferred until a client needs it.
+
+## Owner matchmaking preferences
+
+GET and PUT `/api/me/matchmaking-preferences` require the primary authenticated owner and normal
+App Check. Both return a private, no-store JSON object with booleans `verifiedPhonePreferenceAvailable`, `ownerPhoneVerified` (current qualifying association)
+and `preferVerifiedPhone`. The latter is the saved setting, initially false. Availability requires
+probabilistic SHADOW or ACTIVE, enabled phone verification, a verifier and compatible key state.
+
+PUT accepts exactly `{"preferVerifiedPhone":true}` or the corresponding false value. Enabling requires a verified owner. When globally available, enabling without verification returns HTTP 409 `PHONE_VERIFICATION_REQUIRED`. Unlinking suspends the saved preference until reverification. Successful and failed replacements preserve it. Missing, extra, duplicate, null or non-boolean fields return 400.
+Enabling an unavailable preference returns 409 `VERIFIED_PHONE_PREFERENCE_UNAVAILABLE`. Disabling
+remains available. Repeating a valid update returns the authoritative state.
+
+## Favorite song
+
+When disabled, GET still returns the owner's fresh saved song for display and removal. Counterparts see null. Both reads suppress selections aged 30 days or more.
+
+Web can enable search submission whenever `searchAvailable` is true. A simultaneous `MUSIC_DAILY_LIMIT` reason means only cached searches are available on the responding instance until `retryAt`. Submit normally: a normalized exact-query hit uses no provider quota, and a miss returns 429 without an upstream call. Cache expiry or routing to another instance can therefore change the result after GET. With exhausted quota and no live cache entries, or with music disabled, `searchAvailable` is false. Keep direct-link resolution available whenever music is enabled; it uses its own metadata allowance.
+
+The authenticated owner of a DRAFT or ACTIVE profile can use `/api/me/profile/favorite-song`. GET returns enabled, searchAvailable, searchUnavailableReason, retryAt and favoriteSong. Availability is advisory. POST `/search` accepts a single query of 2–100 characters on submit and returns up to ten results. POST `/resolve` accepts a single url of up to 2048 characters. HTTP and HTTPS watch links on youtube.com, www.youtube.com, m.youtube.com and music.youtube.com, shorts on those hosts and youtu.be links normalize to a canonical watch URL. PUT accepts only videoId and returns the validated song. Search, resolve and save require current legal compliance. DELETE returns 204 even when already clear or disabled.
+
+Search returns the first ten eligible candidates in provider order from up to 25 candidates. Search, resolve, save and ordinary refresh require category 10 and a duration of 30 through 1500 seconds inclusive. Resolve and save return 422 SONG_UNAVAILABLE for an out-of-range video. Missing or malformed duration on an otherwise eligible video returns 503 MUSIC_PROVIDER_UNAVAILABLE and preserves the selection.
+
+Resolve, save and search results use the same Song shape. videoId, original title, channelTitle, thumbnailUrl, watchUrl and advisory embeddable are public. Playback availability can vary. The guarded visual-profile endpoint adds nullable favoriteSong. `GET /api/matches/{matchId}/chat` adds optional favoriteSong only for a participant who has made a guidance progression request in an ordinary active First Chat (see the First Chat endpoint). Ordinary profile, Home and other First Chat payloads exclude it.
+
+Malformed requests return 400, missing profiles 404, inactive accounts 403, inactive profiles and competing edits 409, missing or ineligible videos 422. Quota exhaustion and rate limits return 429 with Retry-After. Known daily limits include retryAt at the next Pacific midnight. Disabled, timeout and upstream failure return 503. Search availability and direct resolution use separate search and metadata budgets.

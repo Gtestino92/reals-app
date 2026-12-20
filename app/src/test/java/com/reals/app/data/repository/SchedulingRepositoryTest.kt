@@ -1,6 +1,8 @@
 package com.reals.app.data.repository
 
 import com.reals.app.core.network.ApiError
+import com.reals.app.core.time.ElapsedRealtimeClock
+import com.reals.app.core.time.ServerClockSnapshot
 import com.reals.app.core.network.BackendErrorCode
 import com.reals.app.core.network.ErrorContext
 import com.reals.app.core.network.backendErrorCode
@@ -75,6 +77,28 @@ class SchedulingRepositoryTest {
             ),
             api.calls,
         )
+    }
+
+    @Test
+    fun `scheduling snapshot pairs server time with the monotonic receipt time`() = runBlocking {
+        api.schedulingSnapshotServerTime = "2026-12-19T12:00:00Z"
+        val clocked = SchedulingRepository(
+            api,
+            FakeAuthTokenProvider(),
+            testApiExecutor(),
+            ElapsedRealtimeClock { 5_000L },
+        )
+
+        val snapshot = clocked.getSnapshot("connection-1").successValue()
+
+        assertEquals(listOf("getConnectionSchedulingSnapshot"), api.calls)
+        assertEquals(
+            ServerClockSnapshot(serverTimeEpochMillis = 1_797_681_600_000L, receivedAtElapsedRealtimeMillis = 5_000L),
+            snapshot.serverClockSnapshot,
+        )
+        assertEquals(NegotiationStatus.Pending, snapshot.negotiation?.status)
+        assertEquals(1, snapshot.proposals.size)
+        assertEquals(1_797_681_600_000L + 2_500L, snapshot.serverClockSnapshot!!.estimatedServerTimeEpochMillis(7_500L))
     }
 
     @Test

@@ -1,5 +1,8 @@
 package com.reals.app.ui.matchmaking
 
+import com.reals.app.ui.common.ApiErrorFeedbackCard
+import com.reals.app.core.network.ErrorContext
+import com.reals.app.core.network.ApiError
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -241,6 +244,8 @@ internal fun PendingInteractionsScreen(
     presentation: HomePendingPresentation,
     busy: Boolean,
     nowMillis: Long,
+    homeError: ApiError? = null,
+    homeMessage: String? = null,
     onBackHome: () -> Unit,
     onOpenVisualApproval: (matchId: String) -> Unit,
     onOpenScheduling: (connectionId: String, matchId: String, partnerName: String?) -> Unit,
@@ -276,6 +281,15 @@ internal fun PendingInteractionsScreen(
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
+        // Results of actions taken here (for example dismissing a second chat) are shown here.
+        homeError?.let {
+            ApiErrorFeedbackCard(it, ErrorContext.Home)
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+        homeMessage?.let {
+            SuccessFeedback(it)
+            Spacer(modifier = Modifier.height(16.dp))
+        }
         if (presentation.hubSections.isEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),

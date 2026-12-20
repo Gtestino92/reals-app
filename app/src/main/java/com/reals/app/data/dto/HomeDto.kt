@@ -12,6 +12,26 @@ data class HomeResponseDto(
     val passiveNotices: List<HomePassiveNoticeResponseDto> = emptyList(),
 )
 
+/**
+ * `GET /api/me/home/snapshot`. The nullable owner [profile] summary is read from the same
+ * transaction as [home] and is validated against the authenticated session before use.
+ */
+@Serializable
+data class HomeSnapshotResponseDto(
+    val home: HomeResponseDto,
+    val profile: HomeSnapshotProfileResponseDto? = null,
+    val statusBefore: HomeStatusResponseDto,
+    val nextRefreshAt: String? = null,
+    val reconciled: Boolean,
+)
+
+@Serializable
+data class HomeSnapshotProfileResponseDto(
+    val id: String,
+    val userId: String,
+    val status: String,
+)
+
 @Serializable
 data class HomeStatusResponseDto(
     val version: Long,

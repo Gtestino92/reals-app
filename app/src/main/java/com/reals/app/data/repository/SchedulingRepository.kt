@@ -3,6 +3,8 @@ package com.reals.app.data.repository
 import com.reals.app.core.network.ApiExecutor
 import com.reals.app.core.network.ApiResult
 import com.reals.app.core.network.map
+import com.reals.app.core.time.AndroidElapsedRealtimeClock
+import com.reals.app.core.time.ElapsedRealtimeClock
 import com.reals.app.data.api.AuthTokenProvider
 import com.reals.app.data.api.RealsApi
 import com.reals.app.data.dto.AddProposalRequestDto
@@ -12,15 +14,24 @@ import com.reals.app.domain.model.SchedulingAvailability
 import com.reals.app.domain.model.SchedulingConnection
 import com.reals.app.domain.model.SchedulingNegotiation
 import com.reals.app.domain.model.SchedulingProposal
+import com.reals.app.domain.model.SchedulingSnapshot
 
 class SchedulingRepository(
     private val api: RealsApi,
     tokenProvider: AuthTokenProvider,
     apiExecutor: ApiExecutor,
+    private val elapsedRealtimeClock: ElapsedRealtimeClock = AndroidElapsedRealtimeClock,
 ) : AuthenticatedRepository(tokenProvider, apiExecutor) {
     suspend fun getConnection(connectionId: String): ApiResult<SchedulingConnection> =
         authorizedCall { authorization -> api.getConnection(authorization, connectionId) }
             .map { it.toDomain() }
+
+    /** The monotonic receipt time is sampled as soon as the response returns. */
+    suspend fun getSnapshot(connectionId: String): ApiResult<SchedulingSnapshot> {
+        val result = authorizedCall { authorization -> api.getConnectionSchedulingSnapshot(authorization, connectionId) }
+        val receivedAtElapsedRealtimeMillis = elapsedRealtimeClock.elapsedRealtimeMillis()
+        return result.map { it.toDomain(receivedAtElapsedRealtimeMillis) }
+    }
 
     suspend fun getNegotiation(connectionId: String): ApiResult<SchedulingNegotiation> =
         authorizedCall { authorization -> api.getConnectionNegotiation(authorization, connectionId) }

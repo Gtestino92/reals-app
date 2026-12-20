@@ -12,9 +12,10 @@ import com.reals.app.domain.model.HomeState
 import com.reals.app.domain.model.VisualProfile
 import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.LeaveQueueUseCase
 import com.reals.app.testutil.FakeAuthTokenProvider
 import com.reals.app.testutil.FakeRealsApi
@@ -78,11 +79,12 @@ class HomeCoordinatorPendingVisualReviewPrefetchTest {
             uiState = state,
             dependencies = HomeFeatureDependencies(
                 enqueueMatchmaking = EnqueueMatchmakingUseCase(matchmakingRepository),
-                getHome = GetHomeUseCase(meRepository),
+                getHomeSnapshot = GetHomeSnapshotUseCase(meRepository),
                 getHomeStatus = GetHomeStatusUseCase(meRepository),
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),
                 dismissSecondChat = DismissSecondChatForConnectionUseCase(chatRepository),
+                getQueueStatus = GetQueueStatusUseCase(matchmakingRepository),
             ),
             scope = scope,
             onOpenFirstChat = { _, _, _ -> },

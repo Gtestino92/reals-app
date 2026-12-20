@@ -3,6 +3,9 @@
 import com.reals.app.data.dto.AddProposalRequestDto
 import com.reals.app.data.dto.AffinityAnswersResponseDto
 import com.reals.app.data.dto.AffinityQuestionCatalogResponseDto
+import com.reals.app.data.dto.BootstrapResponseDto
+import com.reals.app.data.dto.HomeSnapshotResponseDto
+import com.reals.app.data.dto.SchedulingSnapshotResponseDto
 import com.reals.app.data.dto.BanAppealResponseDto
 import com.reals.app.data.dto.ChatDecisionRequestDto
 import com.reals.app.data.dto.ChatExitOutcomeResponseDto
@@ -88,6 +91,11 @@ interface RealsApi {
         @Header("Authorization") authorization: String,
     ): Response<UserResponseDto>
 
+    @GET("api/me/bootstrap")
+    suspend fun getBootstrap(
+        @Header("Authorization") authorization: String,
+    ): Response<BootstrapResponseDto>
+
     @GET("api/me/ban/appeal")
     suspend fun getMyBanAppeal(
         @Header("Authorization") authorization: String,
@@ -108,6 +116,11 @@ interface RealsApi {
     suspend fun getHome(
         @Header("Authorization") authorization: String,
     ): Response<HomeResponseDto>
+
+    @GET("api/me/home/snapshot")
+    suspend fun getHomeSnapshot(
+        @Header("Authorization") authorization: String,
+    ): Response<HomeSnapshotResponseDto>
 
     @GET("api/me/home/status")
     suspend fun getHomeStatus(
@@ -517,6 +530,12 @@ interface RealsApi {
         @Header("Authorization") authorization: String,
         @Path("connectionId") connectionId: String,
     ): Response<List<ScheduleProposalResponseDto>>
+
+    @GET("api/connections/{connectionId}/scheduling-snapshot")
+    suspend fun getConnectionSchedulingSnapshot(
+        @Header("Authorization") authorization: String,
+        @Path("connectionId") connectionId: String,
+    ): Response<SchedulingSnapshotResponseDto>
 
     @GET("api/connections/{connectionId}/scheduling-availability")
     suspend fun getConnectionSchedulingAvailability(

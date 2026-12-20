@@ -40,6 +40,7 @@ import com.reals.app.domain.usecase.DeleteProfilePhotoUseCase
 import com.reals.app.domain.usecase.DecideSecondChatCompletionRequestUseCase
 import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.GetChatExitRequestsUseCase
 import com.reals.app.domain.usecase.GetChatMessagesUseCase
 import com.reals.app.domain.usecase.GetChatUseCase
@@ -48,15 +49,14 @@ import com.reals.app.domain.usecase.GetCountriesUseCase
 import com.reals.app.domain.usecase.GetFirstChatForMatchUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetSecondChatStatusUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
@@ -102,6 +102,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -483,12 +484,12 @@ class RealsRootViewModelPollingGuardTest {
         viewModel.refreshScheduling(silent = true)
         runCurrent()
 
-        assertEquals(1, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
 
         viewModel.refreshScheduling(silent = false)
         runCurrent()
 
-        assertEquals(1, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
 
         gate.complete(Unit)
         advanceUntilIdle()
@@ -496,7 +497,7 @@ class RealsRootViewModelPollingGuardTest {
         viewModel.refreshScheduling(silent = false)
         advanceUntilIdle()
 
-        assertEquals(2, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(2, api.calls.count { it == "getConnectionSchedulingSnapshot" })
     }
 
     @Test
@@ -589,7 +590,7 @@ class RealsRootViewModelPollingGuardTest {
         viewModel.refreshScheduling(silent = true)
         runCurrent()
 
-        assertEquals(0, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(0, api.calls.count { it == "getConnectionSchedulingSnapshot" })
 
         releaseSubmit.complete(Unit)
         advanceUntilIdle()
@@ -877,12 +878,12 @@ class RealsRootViewModelPollingGuardTest {
         viewModel.openScheduling("connection-1", "match-1", "Alex")
         runCurrent()
 
-        assertEquals(1, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
 
         releaseNegotiation.complete(Unit)
         advanceUntilIdle()
 
-        assertEquals(1, api.calls.count { it == "getConnectionProposals" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
     }
 
     @Test
@@ -957,11 +958,11 @@ class RealsRootViewModelPollingGuardTest {
         assertEquals(false, state.loading)
         assertNull(state.negotiation)
         assertEquals(ApiError.Backend::class, state.error!!::class)
-        assertEquals(0, api.calls.count { it == "getConnectionProposals" })
+        assertEquals(1, api.calls.count { it == "getConnectionSchedulingSnapshot" })
     }
 
     @Test
-    fun `initial scheduling proposal failure preserves loaded negotiation`() = runTest(dispatcher) {
+    fun `initial scheduling snapshot failure installs no partial scheduling state`() = runTest(dispatcher) {
         val api = FakeRealsApi().apply {
             proposalsResponse = backendErrorResponse(
                 statusCode = 500,
@@ -976,7 +977,8 @@ class RealsRootViewModelPollingGuardTest {
 
         val state = viewModel.uiState.value as RealsRootUiState.Scheduling
         assertEquals(false, state.loading)
-        assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
+        // The snapshot is one transaction: a failing part never yields a partial negotiation view.
+        assertNull(state.negotiation)
         assertEquals(emptyList<Any>(), state.proposals)
         assertEquals(ApiError.Backend::class, state.error!!::class)
     }
@@ -997,7 +999,7 @@ class RealsRootViewModelPollingGuardTest {
         assertEquals("connection-2", state.connectionId)
         assertEquals("match-2", state.matchId)
         assertEquals("Blake", state.partnerName)
-        assertEquals(2, api.calls.count { it == "getConnectionNegotiation" })
+        assertEquals(2, api.calls.count { it == "getConnectionSchedulingSnapshot" })
     }
 
     private fun viewModel(api: FakeRealsApi): RealsRootViewModel =
@@ -1037,6 +1039,163 @@ class RealsRootViewModelPollingGuardTest {
             durationMillis = 2_000L,
             sizeBytes = 12_345L,
         )
+
+    // -- R5: scheduling read/write ordering and screen lifetime -----------------------------
+
+    @Test
+    fun `delayed manual scheduling read cannot restore the round replaced by a completed mutation`() = runTest(dispatcher) {
+        val firstReadStarted = CompletableDeferred<Unit>()
+        val releaseFirstRead = CompletableDeferred<Unit>()
+        var reads = 0
+        val api = FakeRealsApi().apply {
+            beforeGetConnectionNegotiationResponse = {
+                if (++reads == 1) {
+                    firstReadStarted.complete(Unit)
+                    releaseFirstRead.await()
+                }
+            }
+            negotiationResponse = Response.success(TestDtos.negotiation("PENDING").copy(roundNumber = 3))
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        firstReadStarted.await()
+        viewModel.rejectSchedulingPartnerProposals()
+        advanceUntilIdle()
+        assertEquals(3, (viewModel.uiState.value as RealsRootUiState.Scheduling).negotiation?.roundNumber)
+
+        // The older read now answers with the old round.
+        api.negotiationResponse = Response.success(TestDtos.negotiation("PENDING"))
+        releaseFirstRead.complete(Unit)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.Scheduling
+        assertEquals(3, state.negotiation?.roundNumber)
+        assertEquals(false, state.submitting)
+        assertEquals(1, api.calls.count { it == "rejectConnectionPartnerProposals" })
+    }
+
+    @Test
+    fun `a mutation releases the refresh slot held by a superseded manual read`() = runTest(dispatcher) {
+        val firstReadStarted = CompletableDeferred<Unit>()
+        val neverReleased = CompletableDeferred<Unit>()
+        var reads = 0
+        val api = FakeRealsApi().apply {
+            beforeGetConnectionNegotiationResponse = {
+                if (++reads == 1) {
+                    firstReadStarted.complete(Unit)
+                    neverReleased.await()
+                }
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        firstReadStarted.await()
+        viewModel.acceptSchedulingProposal("proposal-1")
+        advanceUntilIdle()
+        val readsBefore = reads
+        viewModel.refreshScheduling()
+        advanceUntilIdle()
+
+        assertEquals(readsBefore + 1, reads)
+    }
+
+    @Test
+    fun `scheduling read from a closed screen cannot install into a reopened screen of the same connection`() = runTest(dispatcher) {
+        val readStarted = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            beforeGetConnectionNegotiationResponse = {
+                readStarted.complete(Unit)
+                releaseRead.await()
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        readStarted.await()
+        val reopened = schedulingState().copy(instanceId = 99L, partnerName = "Reopened")
+        viewModel.setState(reopened)
+        releaseRead.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(reopened, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `scheduling read cannot install into a replacement session`() = runTest(dispatcher) {
+        val readStarted = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            beforeGetConnectionNegotiationResponse = {
+                readStarted.complete(Unit)
+                releaseRead.await()
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        readStarted.await()
+        val replacement = schedulingState().copy(
+            session = TestDomain.session().copy(authenticationSessionId = "replacement-auth-session"),
+        )
+        viewModel.setState(replacement)
+        releaseRead.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(replacement, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `scheduling mutation result cannot install into a reopened screen of the same connection`() = runTest(dispatcher) {
+        val submitStarted = CompletableDeferred<Unit>()
+        val releaseSubmit = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            beforeSubmitConnectionProposalsResponse = {
+                submitStarted.complete(Unit)
+                releaseSubmit.await()
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.submitSchedulingProposals(listOf("2026-12-20T20:00:00Z"))
+        runCurrent()
+        submitStarted.await()
+        val reopened = schedulingState().copy(instanceId = 99L)
+        viewModel.setState(reopened)
+        releaseSubmit.complete(Unit)
+        advanceUntilIdle()
+
+        assertSame(reopened, viewModel.uiState.value)
+        // The write was neither cancelled nor replayed.
+        assertEquals(1, api.calls.count { it == "submitConnectionProposals" })
+    }
+
+    @Test
+    fun `open scheduling read overlapping a refresh installs only the newest screen result`() = runTest(dispatcher) {
+        val api = FakeRealsApi()
+        val viewModel = viewModel(api)
+        viewModel.setState(RealsRootUiState.Ready(TestDomain.session()))
+
+        viewModel.openScheduling("connection-1", "match-1", "Alex")
+        viewModel.refreshScheduling()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.Scheduling
+        assertEquals(false, state.loading)
+        assertEquals(false, state.reconcileRequired)
+        assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
+    }
 
     private fun schedulingState(
         connectionId: String = "connection-1",
@@ -1087,6 +1246,7 @@ internal fun rootViewModelTestDependencies(
                 ),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 pushTokenRegistrationService = PushTokenRegistrationService(context, registerPushTokenUseCase),
             ),
             account = AccountFeatureDependencies(
@@ -1117,11 +1277,12 @@ internal fun rootViewModelTestDependencies(
             ),
             home = HomeFeatureDependencies(
                 enqueueMatchmaking = EnqueueMatchmakingUseCase(matchmakingRepository),
-                getHome = GetHomeUseCase(meRepository),
+                getHomeSnapshot = GetHomeSnapshotUseCase(meRepository),
                 getHomeStatus = GetHomeStatusUseCase(meRepository),
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),
                 dismissSecondChat = DismissSecondChatForConnectionUseCase(chatRepository),
+                getQueueStatus = GetQueueStatusUseCase(matchmakingRepository),
             ),
             manualBlock = ManualBlockFeatureDependencies(
                 blockMatchParticipant = BlockMatchParticipantUseCase(matchRepository),
@@ -1167,9 +1328,7 @@ internal fun rootViewModelTestDependencies(
                 getPartnerPersonalMessage = GetPartnerPersonalMessageUseCase(matchRepository),
             ),
             scheduling = SchedulingFeatureDependencies(
-                getNegotiation = GetSchedulingNegotiationUseCase(schedulingRepository),
-                getProposals = GetSchedulingProposalsUseCase(schedulingRepository),
-                getAvailability = GetSchedulingAvailabilityUseCase(schedulingRepository),
+                getSnapshot = GetSchedulingSnapshotUseCase(schedulingRepository),
                 submitProposals = SubmitSchedulingProposalsUseCase(schedulingRepository),
                 acceptProposal = AcceptSchedulingProposalUseCase(schedulingRepository),
                 rejectPartnerProposals = RejectPartnerSchedulingProposalsUseCase(schedulingRepository),

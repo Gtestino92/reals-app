@@ -44,6 +44,7 @@ import com.reals.app.domain.usecase.DeleteAccountUseCase
 import com.reals.app.domain.usecase.DeleteProfilePhotoUseCase
 import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.FinalizeAccountDeletionUseCase
 import com.reals.app.domain.usecase.GetChatExitRequestsUseCase
 import com.reals.app.domain.usecase.GetChatMessagesUseCase
@@ -53,16 +54,15 @@ import com.reals.app.domain.usecase.GetCountriesUseCase
 import com.reals.app.domain.usecase.GetFirstChatForMatchUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetPermanentBanAppealUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
 import com.reals.app.domain.usecase.LeaveQueueUseCase
@@ -133,7 +133,7 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value is RealsRootUiState.Login)
         assertEquals(1, auth.signOutCalls)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls)
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls)
     }
 
     @Test
@@ -167,13 +167,13 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value is RealsRootUiState.Failure)
         assertEquals(0, auth.signOutCalls)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls)
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls)
 
         viewModel.refreshSession()
         viewModel.refreshSession()
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value is RealsRootUiState.Failure)
-        assertEquals(listOf("getMe", "provisionMe", "getMe", "provisionMe"), api.calls)
+        assertEquals(listOf("getBootstrap", "provisionMe", "getBootstrap", "provisionMe"), api.calls)
         assertEquals(0, auth.signOutCalls)
 
         api.provisionMeResponse = retrofit2.Response.success(TestDtos.user())
@@ -416,7 +416,7 @@ class RealsRootViewModelPasswordResetTest {
 
         assertEquals(listOf("alex@example.com"), authRepository.signUpRequests)
         assertEquals(1, authRepository.emailVerificationSendCalls)
-        assertEquals(true, api.calls.contains("getMe"))
+        assertEquals(true, api.calls.contains("getBootstrap"))
     }
 
     @Test
@@ -434,7 +434,7 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
 
         assertEquals(1, authRepository.emailVerificationSendCalls)
-        assertEquals(true, api.calls.contains("getMe"))
+        assertEquals(true, api.calls.contains("getBootstrap"))
     }
 
     @Test
@@ -727,6 +727,49 @@ class RealsRootViewModelPasswordResetTest {
         assertEquals("Contraseña actualizada.", state.changePasswordMessage)
         assertNull(state.changePasswordError)
         assertEquals(listOf("current-password" to "new-password"), authRepository.changePasswordRequests)
+    }
+
+    @Test
+    fun `change password result keeps Home state installed while it was running`() = runTest(dispatcher) {
+        val authRepository = FakeFirebaseAuthRepository(
+            passwordResetResult = PasswordResetResult.SentOrHandledGenerically,
+            changePasswordResult = ChangePasswordResult.Success,
+        ).apply { changePasswordGate = CompletableDeferred() }
+        val viewModel = viewModel(authRepository)
+        viewModel.setState(RealsRootUiState.Ready(session = TestDomain.session()))
+
+        viewModel.changePassword("current-password", "new-password")
+        runCurrent()
+        val pending = viewModel.uiState.value as RealsRootUiState.Ready
+        assertTrue(pending.changingPassword)
+        // A Home update lands while the password change is suspended.
+        viewModel.setState(pending.copy(home = pending.home.copy(homeMessage = "fresh Home")))
+        authRepository.changePasswordGate!!.complete(Unit)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.Ready
+        assertEquals("fresh Home", state.home.homeMessage)
+        assertFalse(state.changingPassword)
+        assertEquals("Contraseña actualizada.", state.changePasswordMessage)
+    }
+
+    @Test
+    fun `change password result cannot resurrect a replaced session`() = runTest(dispatcher) {
+        val authRepository = FakeFirebaseAuthRepository(
+            passwordResetResult = PasswordResetResult.SentOrHandledGenerically,
+            changePasswordResult = ChangePasswordResult.Success,
+        ).apply { changePasswordGate = CompletableDeferred() }
+        val viewModel = viewModel(authRepository)
+        viewModel.setState(RealsRootUiState.Ready(session = TestDomain.session()))
+
+        viewModel.changePassword("current-password", "new-password")
+        runCurrent()
+        val login = RealsRootUiState.Login(error = "signed out")
+        viewModel.setState(login)
+        authRepository.changePasswordGate!!.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(login, viewModel.uiState.value)
     }
 
     @Test
@@ -1036,7 +1079,7 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
 
         assertEquals(listOf("id-token"), authRepository.googleSignInRequests)
-        assertEquals(true, api.calls.contains("getMe"))
+        assertEquals(true, api.calls.contains("getBootstrap"))
     }
 
     @Test
@@ -1059,7 +1102,7 @@ class RealsRootViewModelPasswordResetTest {
         val state = viewModel.uiState.value as RealsRootUiState.Ready
         assertEquals("user-1", state.session.user.id)
         assertEquals(listOf("id-token"), authRepository.googleSignInRequests)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
         assertEquals(true, api.calls.contains("getMyProfile"))
     }
 
@@ -1080,7 +1123,7 @@ class RealsRootViewModelPasswordResetTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1144,7 +1187,7 @@ class RealsRootViewModelPasswordResetTest {
         assertEquals("Ese método de inicio de sesión no está habilitado para esta cuenta.", state.error)
         assertEquals(null, state.errorOwner)
         assertEquals(1, authRepository.signOutCalls)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1170,7 +1213,7 @@ class RealsRootViewModelPasswordResetTest {
         val state = viewModel.uiState.value as RealsRootUiState.AccountSuspended
         assertEquals(AccountSuspension.Temporary(expiresAt), state.suspension)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1190,8 +1233,8 @@ class RealsRootViewModelPasswordResetTest {
         val state = viewModel.uiState.value as RealsRootUiState.PermanentBanAppeal
         assertEquals(com.reals.app.domain.model.PermanentBanAppealStatus.Available, state.appeal?.status)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe", "getMyBanAppeal"), api.calls.filter {
-            it == "getMe" || it == "provisionMe" || it == "getMyBanAppeal"
+        assertEquals(listOf("getBootstrap", "getMyBanAppeal"), api.calls.filter {
+            it == "getBootstrap" || it == "provisionMe" || it == "getMyBanAppeal"
         })
     }
 
@@ -1221,7 +1264,7 @@ class RealsRootViewModelPasswordResetTest {
         assertEquals(false, state.retrying)
         assertEquals(null, state.retryError)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1240,7 +1283,7 @@ class RealsRootViewModelPasswordResetTest {
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
         assertEquals(true, api.calls.contains("getMyProfile"))
     }
 
@@ -1303,7 +1346,7 @@ class RealsRootViewModelPasswordResetTest {
         val state = viewModel.uiState.value as RealsRootUiState.Login
         assertEquals("Ya existe una cuenta asociada a ese email. Iniciá sesión con el método original.", state.error)
         assertEquals(1, authRepository.signOutCalls)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1327,7 +1370,7 @@ class RealsRootViewModelPasswordResetTest {
         val error = state.error as ApiError.Backend
         assertEquals(BackendErrorCode.EmailNotVerified, error.backendErrorCode)
         assertEquals(0, authRepository.signOutCalls)
-        assertEquals(listOf("getMe", "provisionMe"), api.calls.filter { it == "getMe" || it == "provisionMe" })
+        assertEquals(listOf("getBootstrap", "provisionMe"), api.calls.filter { it == "getBootstrap" || it == "provisionMe" })
     }
 
     @Test
@@ -1437,6 +1480,7 @@ class RealsRootViewModelPasswordResetTest {
                 ),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 getPermanentBanAppeal = GetPermanentBanAppealUseCase(banAppealRepository),
                 submitPermanentBanAppeal = SubmitPermanentBanAppealUseCase(banAppealRepository),
                 pushTokenRegistrationService = PushTokenRegistrationService(context, registerPushTokenUseCase),
@@ -1465,11 +1509,12 @@ class RealsRootViewModelPasswordResetTest {
             ),
             home = HomeFeatureDependencies(
                 enqueueMatchmaking = EnqueueMatchmakingUseCase(matchmakingRepository),
-                getHome = GetHomeUseCase(meRepository),
+                getHomeSnapshot = GetHomeSnapshotUseCase(meRepository),
                 getHomeStatus = GetHomeStatusUseCase(meRepository),
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),
                 dismissSecondChat = DismissSecondChatForConnectionUseCase(chatRepository),
+                getQueueStatus = GetQueueStatusUseCase(matchmakingRepository),
             ),
             manualBlock = ManualBlockFeatureDependencies(
                 blockMatchParticipant = BlockMatchParticipantUseCase(matchRepository),
@@ -1519,9 +1564,7 @@ class RealsRootViewModelPasswordResetTest {
                 getPartnerPersonalMessage = GetPartnerPersonalMessageUseCase(matchRepository),
             ),
             scheduling = SchedulingFeatureDependencies(
-                getNegotiation = GetSchedulingNegotiationUseCase(schedulingRepository),
-                getProposals = GetSchedulingProposalsUseCase(schedulingRepository),
-                getAvailability = GetSchedulingAvailabilityUseCase(schedulingRepository),
+                getSnapshot = GetSchedulingSnapshotUseCase(schedulingRepository),
                 submitProposals = SubmitSchedulingProposalsUseCase(schedulingRepository),
                 acceptProposal = AcceptSchedulingProposalUseCase(schedulingRepository),
                 rejectPartnerProposals = RejectPartnerSchedulingProposalsUseCase(schedulingRepository),
@@ -1574,6 +1617,8 @@ class RealsRootViewModelPasswordResetTest {
         private val currentUserEmail: String? = "alex@example.com",
     ) : FirebaseAuthRepository(ContextWrapper(null)) {
         override fun isConfigured(): Boolean = true
+
+        override fun authenticationSessionId(): String = "fake-auth-session"
         override fun hasSignedInUser(): Boolean = true
         val resetRequests = mutableListOf<String>()
         val signInRequests = mutableListOf<String>()
@@ -1621,12 +1666,16 @@ class RealsRootViewModelPasswordResetTest {
             newPassword: String,
         ): ChangePasswordResult {
             changePasswordRequests += currentPassword to newPassword
+            changePasswordGate?.await()
             return changePasswordResult
         }
 
         override fun signOut() {
             signOutCalls++
         }
+
+        /** When set, the password change suspends until it completes. */
+        var changePasswordGate: CompletableDeferred<Unit>? = null
     }
 
     private fun authError(reason: AuthFailureReason): ApiError.Auth = ApiError.Auth(

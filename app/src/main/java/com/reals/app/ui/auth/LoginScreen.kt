@@ -215,7 +215,8 @@ fun LoginScreen(
                 )
             }
             RealsPrimaryButton(
-                text = authPrimaryButtonText(authMode, loading),
+                // Google sign-in reports its own progress on the Google button.
+                text = authPrimaryButtonText(authMode, loading && !googleLoading),
                 onClick = {
                     submitAuthMode(
                         authMode = authMode,

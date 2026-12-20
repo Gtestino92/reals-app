@@ -34,10 +34,12 @@ unresolved items remain open until a later report closes them.
   location parity with Web (commit `dc7bfef`).
 - [profile-session-revalidation-validation.md](profile-session-revalidation-validation.md): profile ownership and
   silent revalidation across session renewal (commit `370b965`, in Spanish).
+- [runtime-parity-ux-audit.md](runtime-parity-ux-audit.md): scoped Home, Activity, account, profile management and
+  login UX audit for ANDROID-RUNTIME-PARITY-01 review R7: fixes, retained behavior and open gaps.
 
 ## Shared backend contract docs
 
-Shared contracts in docs/commons/ are mirrored byte-for-byte from reals-backend docs/commons at b7c359d451c33ce1c2c2348cf9185dd7498cd381 — do not edit here.
+Shared contracts in docs/commons/ are mirrored byte-for-byte from reals-backend docs/commons at cf91fadf9a6ad52bda0e43e7cd396a38e28fbd44 — do not edit here.
 
 - [commons/api.md](commons/api.md): endpoint summary.
 - [commons/openapi.yaml](commons/openapi.yaml): formal OpenAPI contract for client DTOs and API paths.

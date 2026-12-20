@@ -36,6 +36,7 @@ import com.reals.app.domain.usecase.DeleteAccountUseCase
 import com.reals.app.domain.usecase.DeleteProfilePhotoUseCase
 import com.reals.app.domain.usecase.DismissSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.EnqueueMatchmakingUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.GetChatExitRequestsUseCase
 import com.reals.app.domain.usecase.GetChatMessagesUseCase
 import com.reals.app.domain.usecase.GetChatUseCase
@@ -44,15 +45,14 @@ import com.reals.app.domain.usecase.GetCountriesUseCase
 import com.reals.app.domain.usecase.GetFirstChatForMatchUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
 import com.reals.app.domain.usecase.LeaveQueueUseCase
@@ -112,6 +112,53 @@ class RealsRootViewModelLegalRoutingTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `active profile startup reads bootstrap profile and home only`() = runTest(dispatcher) {
+        val api = FakeRealsApi().apply {
+            legalStatusResponse = Response.success(TestDtos.legalStatus(requirementsSatisfied = true))
+            homeResponse = Response.success(emptyHome())
+        }
+        val viewModel = viewModel(api)
+        runCurrent()
+        viewModel.setState(RealsRootUiState.Login())
+
+        viewModel.signIn("user@example.com", "password")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
+        assertEquals(
+            listOf("getBootstrap", "getMyProfile", "getHomeSnapshot"),
+            api.calls.filterNot { it == "registerPushToken" },
+        )
+    }
+
+    @Test
+    fun `unsatisfied legal startup uses the bootstrap sample and rereads only after the action`() = runTest(dispatcher) {
+        val api = FakeRealsApi().apply {
+            configureUnsatisfiedLegal()
+            homeResponse = Response.success(emptyHome())
+        }
+        val viewModel = viewModel(api)
+        runCurrent()
+        viewModel.setState(RealsRootUiState.Login())
+
+        viewModel.signIn("user@example.com", "password")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is RealsRootUiState.LegalRequirements)
+        assertEquals(listOf("getBootstrap", "getMyProfile"), api.calls.filterNot { it == "registerPushToken" })
+
+        api.legalStatusResponse = Response.success(TestDtos.legalStatus(requirementsSatisfied = true))
+        viewModel.recordLegalDocumentAction("TERMS_OF_USE:2026-07-01")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
+        assertEquals(
+            listOf("getBootstrap", "getMyProfile", "recordMyLegalDocumentAction", "getMyLegalStatus", "getHomeSnapshot"),
+            api.calls.filterNot { it == "registerPushToken" },
+        )
     }
 
     @Test
@@ -392,6 +439,7 @@ class RealsRootViewModelLegalRoutingTest {
                 ),
                 provisionAndLoadProfile = ProvisionAndLoadProfileUseCase(meRepository, profileRepository),
                 getMe = GetMeUseCase(meRepository),
+                getBootstrap = GetBootstrapUseCase(meRepository),
                 pushTokenRegistrationService = PushTokenRegistrationService(context, registerPushTokenUseCase),
             ),
             account = AccountFeatureDependencies(
@@ -418,11 +466,12 @@ class RealsRootViewModelLegalRoutingTest {
             ),
             home = HomeFeatureDependencies(
                 enqueueMatchmaking = EnqueueMatchmakingUseCase(matchmakingRepository),
-                getHome = GetHomeUseCase(meRepository),
+                getHomeSnapshot = GetHomeSnapshotUseCase(meRepository),
                 getHomeStatus = GetHomeStatusUseCase(meRepository),
                 getHomePending = GetHomePendingUseCase(meRepository),
                 leaveQueue = LeaveQueueUseCase(matchmakingRepository),
                 dismissSecondChat = DismissSecondChatForConnectionUseCase(chatRepository),
+                getQueueStatus = GetQueueStatusUseCase(matchmakingRepository),
             ),
             manualBlock = ManualBlockFeatureDependencies(
                 blockMatchParticipant = BlockMatchParticipantUseCase(matchRepository),
@@ -472,9 +521,7 @@ class RealsRootViewModelLegalRoutingTest {
                 getPartnerPersonalMessage = GetPartnerPersonalMessageUseCase(matchRepository),
             ),
             scheduling = SchedulingFeatureDependencies(
-                getNegotiation = GetSchedulingNegotiationUseCase(schedulingRepository),
-                getProposals = GetSchedulingProposalsUseCase(schedulingRepository),
-                getAvailability = GetSchedulingAvailabilityUseCase(schedulingRepository),
+                getSnapshot = GetSchedulingSnapshotUseCase(schedulingRepository),
                 submitProposals = SubmitSchedulingProposalsUseCase(schedulingRepository),
                 acceptProposal = AcceptSchedulingProposalUseCase(schedulingRepository),
                 rejectPartnerProposals = RejectPartnerSchedulingProposalsUseCase(schedulingRepository),

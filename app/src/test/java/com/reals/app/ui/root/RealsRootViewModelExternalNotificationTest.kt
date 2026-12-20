@@ -61,7 +61,7 @@ class RealsRootViewModelExternalNotificationTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(listOf("getHome"), api.calls)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
         assertFalse(api.calls.contains("getFirstChatForMatch"))
         assertFalse(api.calls.contains("getSecondChatForConnection"))
         assertFalse(api.calls.contains("joinSecondChat"))
@@ -80,7 +80,7 @@ class RealsRootViewModelExternalNotificationTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(listOf("getHome"), api.calls)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
         assertFalse(api.calls.contains("getFirstChatForMatch"))
         assertFalse(api.calls.contains("getSecondChatForConnection"))
         assertFalse(api.calls.contains("joinSecondChat"))
@@ -109,7 +109,7 @@ class RealsRootViewModelExternalNotificationTest {
         state as RealsRootUiState.FirstChat
         assertEquals("match-first", state.matchId)
         assertEquals("chat-first", state.chatId)
-        assertTrue(api.calls.contains("getHome"))
+        assertTrue(api.calls.contains("getHomeSnapshot"))
         assertTrue(api.calls.contains("getFirstChatForMatch"))
         assertFalse(api.calls.contains("getSecondChatForConnection"))
         assertFalse(api.calls.contains("joinSecondChat"))
@@ -135,7 +135,7 @@ class RealsRootViewModelExternalNotificationTest {
             advanceUntilIdle()
 
             assertTrue(viewModel.uiState.value is RealsRootUiState.FirstChat)
-            assertTrue(api.calls.contains("getHome"))
+            assertTrue(api.calls.contains("getHomeSnapshot"))
             assertTrue(api.calls.contains("getFirstChatForMatch"))
             assertFalse(api.calls.contains("getSecondChatForConnection"))
             assertFalse(api.calls.contains("joinSecondChat"))
@@ -155,7 +155,7 @@ class RealsRootViewModelExternalNotificationTest {
             advanceUntilIdle()
 
             assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-            assertEquals(listOf("getHome"), api.calls)
+            assertEquals(listOf("getHomeSnapshot"), api.calls)
             assertFalse(api.calls.contains("getFirstChatForMatch"))
             assertFalse(api.calls.contains("getSecondChatForConnection"))
             assertFalse(api.calls.contains("joinSecondChat"))
@@ -205,7 +205,7 @@ class RealsRootViewModelExternalNotificationTest {
             advanceUntilIdle()
 
             assertTrue(viewModel.uiState.value is RealsRootUiState.FirstChat)
-            assertTrue(api.calls.contains("getHome"))
+            assertTrue(api.calls.contains("getHomeSnapshot"))
             assertTrue(api.calls.contains("getFirstChatForMatch"))
 
             viewModel.refreshSession()
@@ -238,8 +238,8 @@ class RealsRootViewModelExternalNotificationTest {
             viewModel.handleExternalNotificationOpened(TYPE_SECOND_CHAT_STARTED)
             runCurrent()
 
-            assertEquals(1, api.calls.count { it == "getMe" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getBootstrap" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
 
             releaseHome.complete(Unit)
             advanceUntilIdle()
@@ -272,7 +272,7 @@ class RealsRootViewModelExternalNotificationTest {
             advanceUntilIdle()
 
             assertTrue(viewModel.uiState.value is RealsRootUiState.FirstChat)
-            assertTrue(api.calls.contains("getHome"))
+            assertTrue(api.calls.contains("getHomeSnapshot"))
             assertTrue(api.calls.contains("getFirstChatForMatch"))
             assertFalse(api.calls.contains("joinSecondChat"))
         }
@@ -331,7 +331,7 @@ class RealsRootViewModelExternalNotificationTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(listOf("getHome"), api.calls)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
     }
 
     @Test
@@ -363,7 +363,7 @@ class RealsRootViewModelExternalNotificationTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(2, api.calls.count { it == "getHome" })
+        assertEquals(2, api.calls.count { it == "getHomeSnapshot" })
     }
 
     @Test
@@ -497,6 +497,8 @@ class RealsRootViewModelExternalNotificationTest {
 
     private class SignedInFirebaseAuthRepository : FirebaseAuthRepository(ContextWrapper(null)) {
         override fun isConfigured(): Boolean = true
+
+        override fun authenticationSessionId(): String = "fake-auth-session"
 
         override fun hasSignedInUser(): Boolean = true
 

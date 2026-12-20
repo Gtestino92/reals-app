@@ -68,6 +68,59 @@ class RealsRootViewModelProfileRoutingTest {
         assertEquals(questions, renewed.profileQuestions)
         assertEquals(auth.identity, renewed.session.authenticationSessionId)
     }
+    @Test fun `legal read finishing after authentication replacement installs nothing`() = runTest(dispatcher) {
+        val api = FakeRealsApi()
+        val auth = object : com.reals.app.data.repository.FirebaseAuthRepository(android.content.ContextWrapper(null)) {
+            var identity = "original-auth-session"
+            override fun isConfigured() = true
+            override fun hasSignedInUser() = true
+            override fun authenticationSessionId() = identity
+            override fun currentUserEmail() = "user@example.com"
+        }
+        // No legal sample in the bootstrap: the legal gate reads fresh state.
+        api.bootstrapResponse = Response.success(
+            com.reals.app.data.dto.BootstrapResponseDto(
+                account = TestDtos.user(),
+                profile = com.reals.app.data.dto.BootstrapProfileDto(id = "profile-1", userId = "user-1", status = "ACTIVE"),
+            ),
+        )
+        val legalStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseLegal = kotlinx.coroutines.CompletableDeferred<Unit>()
+        api.beforeGetMyLegalStatusResponse = { legalStarted.complete(Unit); releaseLegal.await() }
+        val vm = RealsRootViewModel(rootViewModelTestDependencies(api, authRepositoryOverride = auth), autoRefreshSession = false)
+
+        vm.refreshSession()
+        runCurrent()
+        legalStarted.await()
+        auth.identity = "replacement-auth-session"
+        val newer = RealsRootUiState.Login(error = "newer session")
+        vm.setState(newer)
+        releaseLegal.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(newer, vm.uiState.value)
+    }
+
+    @Test fun `reopening profile or search management retires feedback from an earlier visit`() = runTest(dispatcher) {
+        val vm = RealsRootViewModel(rootViewModelTestDependencies(FakeRealsApi()), autoRefreshSession = false)
+        val stale = RealsRootUiState.Ready(TestDomain.session()).let {
+            it.copy(profileOp = it.profileOp.copy(profileUpdateMessage = "Perfil actualizado.", matchFiltersMessage = "Filtros actualizados."))
+        }
+        vm.setState(stale)
+
+        vm.openProfileManagement()
+        var ready = vm.uiState.value as RealsRootUiState.Ready
+        assertEquals(null, ready.profileOp.profileUpdateMessage)
+        assertEquals(null, ready.profileOp.matchFiltersMessage)
+        assertTrue(ready.editingActiveProfile)
+
+        vm.setState(stale)
+        vm.openSearchManagement()
+        ready = vm.uiState.value as RealsRootUiState.Ready
+        assertEquals(null, ready.profileOp.matchFiltersMessage)
+        advanceUntilIdle()
+    }
+
     @Test fun `collector preserves compatible renewal and clears new authentication`() = runTest {
         val vm = viewModel(FakeRealsApi())
         vm.setState(RealsRootUiState.Ready(session = TestDomain.session(), editingActiveProfile = true))
@@ -221,7 +274,7 @@ class RealsRootViewModelProfileRoutingTest {
         assertEquals(ProfileStatus.Draft, ready.currentProfile().status)
         assertTrue(ready.home.screenModel?.pendingActions?.isNotEmpty() == true)
         assertTrue(ready.home.screenModel?.draftProfileWarning?.title?.contains("borrador") == true)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         assertEquals(0, api.calls.count { it == "getMyProfilePhotos" })
     }
 
@@ -247,7 +300,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals("match-1", firstChat.matchId)
             assertEquals("chat-1", firstChat.chatId)
             assertEquals(ProfileStatus.Draft, (firstChat.session.profileSnapshot as ProfileSnapshot.Found).profile.status)
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -274,7 +327,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(null, ready.home.homeState)
             assertEquals(null, ready.home.screenModel)
             assertTrue(ready.profilePhotos.isEmpty())
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
             assertEquals(0, api.calls.count { it == "getMyProfilePhotos" })
         }
 
@@ -304,7 +357,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(false, ready.home.screenModel?.matchmaking?.canSearch)
             assertTrue(ready.home.screenModel?.draftProfileWarning?.title?.contains("borrador") == true)
             assertEquals(1, api.calls.count { it == "submitVisualDecision" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -328,7 +381,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(false, ready.home.screenModel?.matchmaking?.canSearch)
             assertTrue(ready.home.screenModel?.draftProfileWarning?.title?.contains("borrador") == true)
             assertEquals(1, api.calls.count { it == "submitChatDecision" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -348,7 +401,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(ProfileStatus.Draft, ready.home.homeState?.profileStatus)
             assertTrue(ready.home.allowDraftHomeWithoutInteractions)
             assertEquals(false, ready.home.screenModel?.matchmaking?.canSearch)
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -372,7 +425,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertTrue(ready.home.allowDraftHomeWithoutInteractions)
             assertTrue(ready.home.screenModel?.pendingActions?.isEmpty() == true)
             assertEquals(1, api.calls.count { it == "getFirstChatForMatch" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -395,7 +448,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals("El chat venció.", ready.home.homeMessage)
             assertTrue(ready.home.allowDraftHomeWithoutInteractions)
             assertEquals(1, api.calls.count { it == "getFirstChatForMatch" })
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     @Test
@@ -421,7 +474,7 @@ class RealsRootViewModelProfileRoutingTest {
             assertEquals(ProfileStatus.Draft, ready.home.homeState?.profileStatus)
             assertTrue(ready.home.allowDraftHomeWithoutInteractions)
             assertEquals(false, ready.home.screenModel?.matchmaking?.canSearch)
-            assertEquals(1, api.calls.count { it == "getHome" })
+            assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         }
 
     private fun viewModel(api: FakeRealsApi): RealsRootViewModel =

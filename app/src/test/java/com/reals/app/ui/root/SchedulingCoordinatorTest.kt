@@ -9,9 +9,9 @@ import com.reals.app.di.SchedulingFeatureDependencies
 import com.reals.app.data.mapper.toDomain
 import com.reals.app.domain.model.NegotiationStatus
 import com.reals.app.domain.usecase.AcceptSchedulingProposalUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
+import com.reals.app.core.time.ServerClockSnapshot
+import com.reals.app.data.dto.SchedulingSnapshotResponseDto
 import com.reals.app.domain.usecase.RejectPartnerSchedulingProposalsUseCase
 import com.reals.app.domain.usecase.SubmitSchedulingProposalsUseCase
 import com.reals.app.data.repository.SchedulingRepository
@@ -28,7 +28,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
 
@@ -73,12 +76,12 @@ class SchedulingCoordinatorTest {
         assertEquals(false, state.loading)
         assertEquals(false, state.refreshing)
         assertEquals(null, state.negotiation)
-        assertEquals(listOf("getConnectionNegotiation"), api.calls)
+        assertEquals(listOf("getConnectionSchedulingSnapshot"), api.calls)
         assertEquals(ApiError.Backend::class, state.error!!::class)
     }
 
     @Test
-    fun `initial scheduling refresh proposal failure preserves loaded negotiation`() = runBlocking {
+    fun `initial scheduling snapshot failure installs no partial negotiation view`() = runBlocking {
         api.proposalsResponse = backendErrorResponse(
             statusCode = 500,
             code = "SCHEDULING_PROPOSALS_UNAVAILABLE",
@@ -94,10 +97,11 @@ class SchedulingCoordinatorTest {
 
         assertEquals(false, state.loading)
         assertEquals(false, state.refreshing)
-        assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
+        assertEquals(null, state.negotiation)
         assertEquals(emptyList<Any>(), state.proposals)
-        assertEquals(60L, state.availability?.conflictWindowMinutes)
+        assertEquals(null, state.availability)
         assertEquals(ApiError.Backend::class, state.error!!::class)
+        assertEquals(listOf("getConnectionSchedulingSnapshot"), api.calls)
     }
 
     @Test
@@ -119,9 +123,46 @@ class SchedulingCoordinatorTest {
         assertEquals(false, state.loading)
         assertEquals(false, state.refreshing)
         assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
-        assertEquals(1, state.proposals.size)
+        // One transaction: no part of the failed snapshot (such as fresh proposals) is installed.
+        assertEquals(emptyList<Any>(), state.proposals)
         assertEquals(priorAvailability, state.availability)
         assertEquals(ApiError.Backend::class, state.error!!::class)
+    }
+
+    @Test
+    fun `scheduling pending snapshot installs empty scheduling data without error`() = runBlocking {
+        api.schedulingSnapshotResponse = Response.success(
+            SchedulingSnapshotResponseDto(
+                connection = TestDtos.connection(state = "SCHEDULING_PENDING"),
+                negotiation = null,
+                proposals = emptyList(),
+                availability = null,
+                serverTime = "2026-12-19T12:00:00Z",
+            ),
+        )
+
+        val state = coordinator.refresh(baseState().copy(loading = true, negotiation = null), silent = false)
+
+        assertEquals(false, state.loading)
+        assertEquals(null, state.negotiation)
+        assertEquals(emptyList<Any>(), state.proposals)
+        assertEquals(null, state.error)
+        assertEquals(1_797_681_600_000L, state.serverClockSnapshot?.serverTimeEpochMillis)
+    }
+
+    @Test
+    fun `failed or clockless refresh keeps the previously installed server clock`() = runBlocking {
+        val prior = ServerClockSnapshot(serverTimeEpochMillis = 1_000L, receivedAtElapsedRealtimeMillis = 10L)
+        api.schedulingAvailabilityResponse = backendErrorResponse(statusCode = 503, code = "UNAVAILABLE")
+
+        val failed = coordinator.refresh(baseState().copy(serverClockSnapshot = prior), silent = true)
+        assertEquals(prior, failed.serverClockSnapshot)
+
+        api.schedulingAvailabilityResponse = Response.success(TestDtos.schedulingAvailability())
+        api.schedulingSnapshotServerTime = "not-a-time"
+        val clockless = coordinator.refresh(baseState().copy(serverClockSnapshot = prior), silent = true)
+        assertEquals(prior, clockless.serverClockSnapshot)
+        assertEquals(NegotiationStatus.Pending, clockless.negotiation?.status)
     }
 
     @Test
@@ -227,9 +268,7 @@ class SchedulingCoordinatorTest {
         assertEquals(
             listOf(
                 "submitConnectionProposals",
-                "getConnectionNegotiation",
-                "getConnectionProposals",
-                "getConnectionSchedulingAvailability",
+                "getConnectionSchedulingSnapshot",
             ),
             api.calls,
         )
@@ -362,7 +401,7 @@ class SchedulingCoordinatorTest {
         )
         api.negotiationResponse = Response.success(TestDtos.negotiation("PENDING"))
         api.proposalsResponse = Response.success(
-            listOf(TestDtos.proposal("PENDING").copy(userId = "partner")),
+            listOf(TestDtos.proposal("PENDING").copy(userId = "user-2")),
         )
 
         val state = coordinator.acceptProposal(baseState(), "proposal-1", onPending = {})
@@ -371,7 +410,7 @@ class SchedulingCoordinatorTest {
         assertEquals(BackendErrorCode.SchedulingProposalNotAvailable, error.backendErrorCode)
         assertNull(state.message)
         assertEquals(1, state.proposals.size)
-        assertEquals("partner", state.proposals.single().userId)
+        assertEquals("user-2", state.proposals.single().userId)
     }
 
     @Test
@@ -382,7 +421,7 @@ class SchedulingCoordinatorTest {
         )
         api.negotiationResponse = Response.success(TestDtos.negotiation("PENDING"))
         api.proposalsResponse = Response.success(
-            listOf(TestDtos.proposal("PENDING").copy(userId = "partner")),
+            listOf(TestDtos.proposal("PENDING").copy(userId = "user-2")),
         )
         api.schedulingAvailabilityResponse = Response.success(
             TestDtos.schedulingAvailability(
@@ -396,7 +435,7 @@ class SchedulingCoordinatorTest {
         assertEquals(BackendErrorCode.SchedulingSlotConflict, error.backendErrorCode)
         assertNull(state.message)
         assertEquals(NegotiationStatus.Pending, state.negotiation?.status)
-        assertEquals("partner", state.proposals.single().userId)
+        assertEquals("user-2", state.proposals.single().userId)
         assertEquals(1, state.availability?.unavailableWindows?.size)
     }
 
@@ -465,9 +504,7 @@ class SchedulingCoordinatorTest {
         assertEquals(
             listOf(
                 "rejectConnectionPartnerProposals",
-                "getConnectionNegotiation",
-                "getConnectionProposals",
-                "getConnectionSchedulingAvailability",
+                "getConnectionSchedulingSnapshot",
             ),
             api.calls,
         )
@@ -529,6 +566,149 @@ class SchedulingCoordinatorTest {
         assertEquals(ApiError.Unexpected::class, state.error!!::class)
     }
 
+    // -- R4: acknowledgment versus reconciled state -----------------------------------------
+
+    @Test
+    fun `accept acknowledged but snapshot failed keeps the whole previous tuple and blocks actions`() = runBlocking {
+        val previous = coherentState()
+        api.acceptProposalResponse = Response.success(TestDtos.negotiation("CONFIRMED"))
+        api.schedulingSnapshotResponse = backendErrorResponse(503, "UNAVAILABLE")
+
+        val state = coordinator.acceptProposal(previous, "proposal-1", onPending = {})
+
+        assertSame(previous.negotiation, state.negotiation)
+        assertSame(previous.proposals, state.proposals)
+        assertSame(previous.availability, state.availability)
+        assertSame(previous.serverClockSnapshot, state.serverClockSnapshot)
+        assertTrue(state.reconcileRequired)
+        assertEquals(false, state.submitting)
+        assertEquals(MUTATION_ACKNOWLEDGED_UNCONFIRMED, state.message)
+        assertEquals(ApiError.Backend::class, state.error!!::class)
+    }
+
+    @Test
+    fun `reject acknowledged with round rollover but snapshot failed does not show the new round`() = runBlocking {
+        val previous = coherentState()
+        api.rejectPartnerProposalsResponse = Response.success(TestDtos.negotiation("PENDING").copy(roundNumber = 3))
+        api.schedulingSnapshotResponse = backendErrorResponse(503, "UNAVAILABLE")
+
+        val state = coordinator.rejectPartnerProposals(previous, onPending = {})
+
+        assertEquals(2, state.negotiation?.roundNumber)
+        assertSame(previous.proposals, state.proposals)
+        assertTrue(state.reconcileRequired)
+        assertEquals(MUTATION_ACKNOWLEDGED_UNCONFIRMED, state.message)
+    }
+
+    @Test
+    fun `failed mutation with failed snapshot keeps the mutation error primary and requires reconciliation`() = runBlocking {
+        val previous = coherentState()
+        api.submitProposalsResponse = backendErrorResponse(409, "SCHEDULING_SLOT_CONFLICT")
+        api.schedulingSnapshotResponse = backendErrorResponse(503, "UNAVAILABLE")
+
+        val state = coordinator.submitProposals(previous, listOf("2026-12-20T20:00:00Z"), onPending = {})
+
+        assertEquals(BackendErrorCode.SchedulingSlotConflict, (state.error as ApiError.Backend).backendErrorCode)
+        assertNull(state.message)
+        assertSame(previous.negotiation, state.negotiation)
+        assertTrue(state.reconcileRequired)
+    }
+
+    @Test
+    fun `scheduling actions are refused without any request while reconciliation is required`() = runBlocking {
+        val blocked = coherentState().copy(reconcileRequired = true)
+
+        coordinator.submitProposals(blocked, listOf("2026-12-20T20:00:00Z"), onPending = {})
+        coordinator.acceptProposal(blocked, "proposal-1", onPending = {})
+        coordinator.rejectPartnerProposals(blocked, onPending = {})
+
+        assertTrue(api.calls.isEmpty())
+    }
+
+    @Test
+    fun `a successful snapshot replaces the tuple and clears required reconciliation`() = runBlocking {
+        val state = coordinator.refresh(coherentState().copy(reconcileRequired = true), silent = true)
+
+        assertEquals(false, state.reconcileRequired)
+        assertEquals(1, state.proposals.size)
+        assertNotNull(state.serverClockSnapshot)
+    }
+
+    @Test
+    fun `invalid snapshots keep the previous tuple and require reconciliation`() = runBlocking {
+        val invalid = listOf(
+            "foreign connection" to snapshotDto(connection = TestDtos.connection().copy(id = "connection-9")),
+            "foreign match" to snapshotDto(connection = TestDtos.connection().copy(matchId = "match-9")),
+            "caller not a participant" to snapshotDto(connection = TestDtos.connection().copy(userAId = "user-7")),
+            "malformed clock" to snapshotDto(serverTime = "not-a-time"),
+            "negotiation of another connection" to snapshotDto(
+                negotiation = TestDtos.negotiation("PENDING").copy(connectionId = "connection-9"),
+            ),
+            "missing negotiation after activation" to snapshotDto(negotiation = null),
+            "missing availability after activation" to snapshotDto(availability = null),
+            "availability on another clock" to snapshotDto(
+                availability = TestDtos.schedulingAvailability(serverTime = "2026-12-19T11:59:00Z"),
+            ),
+            "proposal from a future round" to snapshotDto(proposals = listOf(TestDtos.proposal("PENDING").copy(roundNumber = 3))),
+            "proposal of another connection" to snapshotDto(
+                proposals = listOf(TestDtos.proposal("PENDING").copy(connectionId = "connection-9")),
+            ),
+            "pending with a negotiation" to snapshotDto(connection = TestDtos.connection(state = "SCHEDULING_PENDING")),
+        )
+        for ((case, response) in invalid) {
+            val previous = coherentState()
+            api.schedulingSnapshotResponse = response
+
+            val state = coordinator.refresh(previous, silent = false)
+
+            assertSame(case, previous.negotiation, state.negotiation)
+            assertSame(case, previous.proposals, state.proposals)
+            assertSame(case, previous.serverClockSnapshot, state.serverClockSnapshot)
+            assertTrue(case, state.reconcileRequired)
+            assertSame(case, SchedulingSnapshotInvalid, state.error)
+        }
+    }
+
+    @Test
+    fun `historical proposals and a closed connection remain valid`() = runBlocking {
+        api.schedulingSnapshotResponse = snapshotDto(
+            connection = TestDtos.connection(state = "CLOSED"),
+            proposals = listOf(
+                TestDtos.proposal("REJECTED").copy(id = "old", roundNumber = 1),
+                TestDtos.proposal("PENDING").copy(userId = "user-2"),
+            ),
+        )
+
+        val state = coordinator.refresh(coherentState(), silent = false)
+
+        assertEquals(false, state.reconcileRequired)
+        assertNull(state.error)
+        assertEquals(listOf("old", "proposal-1"), state.proposals.map { it.id })
+    }
+
+    private fun coherentState() = baseState().copy(
+        proposals = listOf(TestDtos.proposal("PENDING").toDomain()),
+        availability = TestDtos.schedulingAvailability(serverTime = SNAPSHOT_TIME).toDomain(),
+        serverClockSnapshot = ServerClockSnapshot(serverTimeEpochMillis = 1_000L, receivedAtElapsedRealtimeMillis = 10L),
+    )
+
+    private fun snapshotDto(
+        connection: com.reals.app.data.dto.ConnectionResponseDto = TestDtos.connection(),
+        negotiation: com.reals.app.data.dto.NegotiationResponseDto? = TestDtos.negotiation("PENDING"),
+        proposals: List<com.reals.app.data.dto.ScheduleProposalResponseDto> = listOf(TestDtos.proposal("PENDING")),
+        availability: com.reals.app.data.dto.SchedulingAvailabilityResponseDto? =
+            TestDtos.schedulingAvailability(serverTime = SNAPSHOT_TIME),
+        serverTime: String = SNAPSHOT_TIME,
+    ): Response<SchedulingSnapshotResponseDto> = Response.success(
+        SchedulingSnapshotResponseDto(
+            connection = connection,
+            negotiation = negotiation,
+            proposals = proposals,
+            availability = availability,
+            serverTime = serverTime,
+        ),
+    )
+
     private fun baseState() = RealsRootUiState.Scheduling(
         session = TestDomain.session(),
         connectionId = "connection-1",
@@ -540,12 +720,14 @@ class SchedulingCoordinatorTest {
     private fun schedulingDependencies(api: FakeRealsApi): SchedulingFeatureDependencies {
         val repository = SchedulingRepository(api, FakeAuthTokenProvider(), testApiExecutor())
         return SchedulingFeatureDependencies(
-            getNegotiation = GetSchedulingNegotiationUseCase(repository),
-            getProposals = GetSchedulingProposalsUseCase(repository),
-            getAvailability = GetSchedulingAvailabilityUseCase(repository),
+            getSnapshot = GetSchedulingSnapshotUseCase(repository),
             submitProposals = SubmitSchedulingProposalsUseCase(repository),
             acceptProposal = AcceptSchedulingProposalUseCase(repository),
             rejectPartnerProposals = RejectPartnerSchedulingProposalsUseCase(repository),
         )
+    }
+
+    private companion object {
+        const val SNAPSHOT_TIME = "2026-12-19T12:00:00Z"
     }
 }

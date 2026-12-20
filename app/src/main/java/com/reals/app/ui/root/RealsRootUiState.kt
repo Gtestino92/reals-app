@@ -240,6 +240,16 @@ sealed interface RealsRootUiState {
         val negotiation: SchedulingNegotiation? = null,
         val proposals: List<SchedulingProposal> = emptyList(),
         val availability: SchedulingAvailability? = null,
+        /** Backend clock from the snapshot that produced the fields above, installed with them. */
+        val serverClockSnapshot: ServerClockSnapshot? = null,
+        /**
+         * A mutation was attempted but no valid snapshot has confirmed the result, or the last
+         * snapshot was invalid. The previous coherent tuple stays visible and scheduling
+         * actions are blocked until a snapshot read succeeds.
+         */
+        val reconcileRequired: Boolean = false,
+        /** Identifies one opened scheduling screen; reads and writes from another one are ignored. */
+        val instanceId: Long = 0L,
         val error: ApiError? = null,
         val message: String? = null,
     ) : RealsRootUiState
@@ -365,9 +375,31 @@ data class PhotoManagementUiState(
     val photoActionMessage: String? = null,
 )
 
+/** Why the retained Home cannot yet be trusted for Search or automatic engagement entry. */
+enum class HomeReconcileNeed {
+    None,
+
+    /** The last full read failed or never settled; [HomeUiState.homeState] is the last confirmed Home. */
+    Home,
+
+    /**
+     * A queue admission or cancellation outcome is unknown (a lost acknowledgment is not a
+     * rollback). Only an explicit refresh that finds queue and Home in agreement clears it.
+     */
+    Queue,
+}
+
 data class HomeUiState(
     val homeState: HomeState? = null,
+    /** Baseline Home version installed together with [homeState]; never updated alone after a new Home. */
     val homeStatusVersion: Long? = null,
+    /**
+     * Earliest advertised refresh boundary (backend time) for [homeState]: replaced with every
+     * Home installation, and lowered when a status sample advertises an earlier marker.
+     */
+    val homeRefreshBoundary: String? = null,
+    /** Reconciliation still required before Search or automatic engagement entry. */
+    val homeReconcile: HomeReconcileNeed = HomeReconcileNeed.None,
     val screenModel: HomeScreenModel? = null,
     val surface: HomeSurface = HomeSurface.Overview,
     val allowDraftHomeWithoutInteractions: Boolean = false,

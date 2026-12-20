@@ -10,9 +10,11 @@ import com.reals.app.data.mapper.toDomain
 import com.reals.app.data.mapper.toRequestDto
 import com.reals.app.domain.model.BackendUser
 import com.reals.app.domain.model.HomePendingState
+import com.reals.app.domain.model.HomeSnapshot
 import com.reals.app.domain.model.HomeState
 import com.reals.app.domain.model.HomeStatus
 import com.reals.app.domain.model.NotificationPreferences
+import com.reals.app.domain.model.SessionBootstrap
 
 class MeRepository(
     private val api: RealsApi,
@@ -27,8 +29,16 @@ class MeRepository(
         authorizedCall { authorization -> api.getMe(authorization) }
             .map { it.toDomain() }
 
+    suspend fun getBootstrap(): ApiResult<SessionBootstrap> =
+        authorizedCall { authorization -> api.getBootstrap(authorization) }
+            .map { it.toDomain() }
+
     suspend fun getHome(): ApiResult<HomeState> =
         authorizedCall { authorization -> api.getHome(authorization) }
+            .map { it.toDomain() }
+
+    suspend fun getHomeSnapshot(): ApiResult<HomeSnapshot> =
+        authorizedCall { authorization -> api.getHomeSnapshot(authorization) }
             .map { it.toDomain() }
 
     suspend fun getHomeStatus(): ApiResult<HomeStatus> =

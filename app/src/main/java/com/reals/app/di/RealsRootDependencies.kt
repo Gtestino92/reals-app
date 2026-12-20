@@ -31,9 +31,10 @@ import com.reals.app.domain.usecase.GetCountriesUseCase
 import com.reals.app.domain.usecase.GetFirstChatForMatchUseCase
 import com.reals.app.domain.usecase.GetHomePendingUseCase
 import com.reals.app.domain.usecase.GetHomeStatusUseCase
-import com.reals.app.domain.usecase.GetHomeUseCase
+import com.reals.app.domain.usecase.GetHomeSnapshotUseCase
 import com.reals.app.domain.usecase.GetLegalStatusUseCase
 import com.reals.app.domain.usecase.GetMatchUseCase
+import com.reals.app.domain.usecase.GetBootstrapUseCase
 import com.reals.app.domain.usecase.GetMeUseCase
 import com.reals.app.domain.usecase.GetMyAffinityAnswersUseCase
 import com.reals.app.domain.usecase.GetNotificationPreferences
@@ -42,14 +43,13 @@ import com.reals.app.domain.usecase.GetPartnerPersonalMessageUseCase
 import com.reals.app.domain.usecase.GetPermanentBanAppeal
 import com.reals.app.domain.usecase.GetProfilePhotosUseCase
 import com.reals.app.domain.usecase.GetProfileQuestionCatalogUseCase
-import com.reals.app.domain.usecase.GetSchedulingAvailabilityUseCase
-import com.reals.app.domain.usecase.GetSchedulingNegotiationUseCase
-import com.reals.app.domain.usecase.GetSchedulingProposalsUseCase
+import com.reals.app.domain.usecase.GetSchedulingSnapshotUseCase
 import com.reals.app.domain.usecase.GetSecondChatForConnectionUseCase
 import com.reals.app.domain.usecase.GetSecondChatStatusUseCase
 import com.reals.app.domain.usecase.GetVisualProfileUseCase
 import com.reals.app.domain.usecase.FinalizeAccountDeletionUseCase
 import com.reals.app.domain.usecase.JoinSecondChatUseCase
+import com.reals.app.domain.usecase.GetQueueStatusUseCase
 import com.reals.app.domain.usecase.LeaveQueueUseCase
 import com.reals.app.domain.usecase.MarkLocalFirebaseEmailVerified
 import com.reals.app.domain.usecase.PatchMyAffinityAnswerUseCase
@@ -106,6 +106,7 @@ data class SessionFeatureDependencies(
     val clearLocalSession: ClearLocalSessionUseCase,
     val provisionAndLoadProfile: ProvisionAndLoadProfileUseCase,
     val getMe: GetMeUseCase,
+    val getBootstrap: GetBootstrapUseCase,
     val getPermanentBanAppeal: GetPermanentBanAppeal =
         GetPermanentBanAppeal { ApiResult.Failure(ApiError.Unexpected("Permanent ban appeal unavailable.")) },
     val submitPermanentBanAppeal: SubmitPermanentBanAppeal =
@@ -156,11 +157,13 @@ data class ProfileFeatureDependencies(
 
 data class HomeFeatureDependencies(
     val enqueueMatchmaking: EnqueueMatchmakingUseCase,
-    val getHome: GetHomeUseCase,
+    val getHomeSnapshot: GetHomeSnapshotUseCase,
     val getHomeStatus: GetHomeStatusUseCase,
     val getHomePending: GetHomePendingUseCase,
     val leaveQueue: LeaveQueueUseCase,
     val dismissSecondChat: DismissSecondChatForConnectionUseCase,
+    /** Queue membership, read only to reconcile an uncertain or confirmed queue mutation. */
+    val getQueueStatus: GetQueueStatusUseCase,
 )
 
 data class FirstChatFeatureDependencies(
@@ -207,9 +210,7 @@ data class VisualApprovalFeatureDependencies(
 )
 
 data class SchedulingFeatureDependencies(
-    val getNegotiation: GetSchedulingNegotiationUseCase,
-    val getProposals: GetSchedulingProposalsUseCase,
-    val getAvailability: GetSchedulingAvailabilityUseCase,
+    val getSnapshot: GetSchedulingSnapshotUseCase,
     val submitProposals: SubmitSchedulingProposalsUseCase,
     val acceptProposal: AcceptSchedulingProposalUseCase,
     val rejectPartnerProposals: RejectPartnerSchedulingProposalsUseCase,

@@ -1116,7 +1116,7 @@ class SecondChatTimingPresentationTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
     }
 
     @Test
@@ -1272,7 +1272,7 @@ class SecondChatTimingPresentationTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
     }
 
     @Test
@@ -1295,7 +1295,7 @@ class SecondChatTimingPresentationTest {
 
         val ready = viewModel.uiState.value as RealsRootUiState.Ready
         assertEquals("El segundo chat venci\u00f3.", ready.homeMessage)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
         assertFalse(api.calls.any { it == "safetyCancelChat" || it == "enqueueMatchmaking" })
     }
 
@@ -1330,7 +1330,7 @@ class SecondChatTimingPresentationTest {
 
         val ready = viewModel.uiState.value as RealsRootUiState.Ready
         assertEquals("El segundo chat venci\u00f3.", ready.homeMessage)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
     }
 
     @Test
@@ -1359,14 +1359,14 @@ class SecondChatTimingPresentationTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.SecondChat)
-        assertFalse(api.calls.contains("getHome"))
+        assertFalse(api.calls.contains("getHomeSnapshot"))
 
         viewModel.setState(expired)
         viewModel.handleSecondChatLocalAbsoluteExpiry()
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.Ready)
-        assertEquals(1, api.calls.count { it == "getHome" })
+        assertEquals(1, api.calls.count { it == "getHomeSnapshot" })
     }
 
     @Test
@@ -1400,7 +1400,7 @@ class SecondChatTimingPresentationTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is RealsRootUiState.SecondChat)
-        assertFalse(api.calls.contains("getHome"))
+        assertFalse(api.calls.contains("getHomeSnapshot"))
     }
 
     @Test
