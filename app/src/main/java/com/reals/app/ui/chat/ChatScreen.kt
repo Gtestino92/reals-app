@@ -51,6 +51,7 @@ import com.reals.app.domain.model.MatchState
 import com.reals.app.domain.model.SecondChatCompletionDecision
 import com.reals.app.domain.model.isFirstChatDecisionOnlyForCurrentUser
 import com.reals.app.ui.common.ApiErrorFeedbackCard
+import com.reals.app.ui.common.rememberForegroundPollingAllowed
 import com.reals.app.ui.root.ChatAudioDraftUiState
 import com.reals.app.ui.root.ChatAudioUploadUiState
 import com.reals.app.ui.root.ChatHistoryOwner
@@ -428,8 +429,10 @@ fun ChatScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(chat?.id, pollChat) {
-        while (pollChat) {
+    // Stopped in the background; the ON_RESUME observer above refreshes once on return.
+    val pollingAllowed = rememberForegroundPollingAllowed()
+    LaunchedEffect(chat?.id, pollChat, pollingAllowed) {
+        while (pollChat && pollingAllowed) {
             delay(2000.milliseconds)
             onRefresh()
         }

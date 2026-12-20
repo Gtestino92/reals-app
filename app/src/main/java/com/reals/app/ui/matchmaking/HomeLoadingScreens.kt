@@ -17,6 +17,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -27,6 +31,7 @@ import com.reals.app.ui.common.ApiErrorFeedbackCard
 import com.reals.app.ui.common.RealsBrandDivider
 import com.reals.app.ui.common.RealsBrandSeal
 import com.reals.app.ui.common.SearchingDotsIndicator
+import com.reals.app.ui.common.rememberForegroundPollingAllowed
 import com.reals.app.ui.theme.RealsType
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -70,7 +75,17 @@ internal fun SearchingChatScreen(
     onLeaveQueue: () -> Unit,
 ) {
     if (canCancelSearch) {
-        LaunchedEffect(Unit) {
+        val pollingAllowed = rememberForegroundPollingAllowed()
+        var pausedInBackground by remember { mutableStateOf(false) }
+        LaunchedEffect(pollingAllowed) {
+            if (!pollingAllowed) {
+                pausedInBackground = true
+                return@LaunchedEffect
+            }
+            if (pausedInBackground) {
+                pausedInBackground = false
+                onPollHome()
+            }
             while (true) {
                 delay(HOME_POLL_INTERVAL_MILLIS.milliseconds)
                 onPollHome()

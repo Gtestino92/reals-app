@@ -60,6 +60,7 @@ import com.reals.app.ui.common.FeedbackTone
 import com.reals.app.ui.common.RealsArchitecturalLines
 import com.reals.app.ui.common.RealsBrandSeal
 import com.reals.app.ui.common.RealsScreenHeader
+import com.reals.app.ui.common.rememberForegroundPollingAllowed
 import com.reals.app.ui.theme.RealsColors
 import com.reals.app.ui.theme.RealsRadii
 import com.reals.app.ui.theme.RealsType
@@ -259,8 +260,11 @@ fun MatchmakingHomeScreen(
         }
     }
 
+    val pollingAllowed = rememberForegroundPollingAllowed()
+    var homePollingPausedInBackground by remember { mutableStateOf(false) }
     if (model.shouldPollHome()) {
         LaunchedEffect(
+            pollingAllowed,
             model.matchmaking.inQueue,
             model.pendingActions.size,
             model.nextSteps.size,
@@ -270,6 +274,16 @@ fun MatchmakingHomeScreen(
             model.activeInteractionsSummary?.hasPendingSchedulingConnection,
             model.activeInteractionsSummary?.actionableConnectionCount,
         ) {
+            if (!pollingAllowed) {
+                homePollingPausedInBackground = true
+                return@LaunchedEffect
+            }
+            // Back in the foreground: read once now instead of a full interval later.
+            if (homePollingPausedInBackground) {
+                homePollingPausedInBackground = false
+                nowMillis = System.currentTimeMillis()
+                onPollHome()
+            }
             while (true) {
                 delay(HOME_POLL_INTERVAL_MILLIS.milliseconds)
                 nowMillis = System.currentTimeMillis()
@@ -279,8 +293,8 @@ fun MatchmakingHomeScreen(
     }
 
     if (model.shouldPollSecondChatAvailability(nowMillis)) {
-        LaunchedEffect(model.nextSteps) {
-            while (true) {
+        LaunchedEffect(model.nextSteps, pollingAllowed) {
+            while (pollingAllowed) {
                 val tick = model.nextSecondChatAvailabilityTick(System.currentTimeMillis())
                 delay(tick.delayMillis.milliseconds)
                 val currentNowMillis = System.currentTimeMillis()
