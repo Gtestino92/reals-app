@@ -144,6 +144,7 @@ class RealsRootViewModel(
         onReloadActiveSession = { user -> sessionCoordinator.loadBackendSessionForActiveUser(user) },
         pendingVisualReviewPhotoPrefetcher = pendingVisualReviewPhotoPrefetcher,
         getVisualProfile = dependencies.visualApproval.getVisualProfile::invoke,
+        isSessionCurrent = { session -> sessionCoordinator.isLoadedSessionCurrent(session) },
     )
     val uiState: StateFlow<RealsRootUiState> = _uiState.asStateFlow()
 
@@ -2447,13 +2448,20 @@ class RealsRootViewModel(
         )
     }
 
+    /**
+     * Post-legal profile entry. Its Home and photo reads suspend: a session whose
+     * authentication was replaced meanwhile publishes, consumes and routes nothing. The Home
+     * load that follows is itself bound to live authentication (see [HomeCoordinator]).
+     */
     private suspend fun continueReadySession(session: ProvisionedSession) {
-        when (
-            val result = profileEntryCoordinator.enter(
-                session = session,
-                onPending = { _uiState.value = it.state },
-            )
-        ) {
+        if (!isLoadedSessionCurrent(session)) return
+        val result = profileEntryCoordinator.enter(
+            session = session,
+            onPending = { if (isLoadedSessionCurrent(session)) _uiState.value = it.state },
+            isCurrent = { isLoadedSessionCurrent(session) },
+        )
+        if (!isLoadedSessionCurrent(session)) return
+        when (result) {
             is ProfileEntryResult.LoadHome -> {
                 val forceHomeOnly = consumePendingSecondChatStartedHomeOpen()
                 homeCoordinator.loadHomeForReady(
@@ -2473,6 +2481,8 @@ class RealsRootViewModel(
                 pendingSecondChatStartedHomeOpen = false
                 sessionCoordinator.showAccountDeletionPendingFromBackend()
             }
+
+            ProfileEntryResult.Obsolete -> Unit
         }
     }
 

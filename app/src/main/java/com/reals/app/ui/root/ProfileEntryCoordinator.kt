@@ -13,9 +13,15 @@ internal class ProfileEntryCoordinator(
     private val getProfilePhotos: GetProfilePhotosUseCase,
     private val getHomeSnapshot: GetHomeSnapshotUseCase,
 ) {
+    /**
+     * [isCurrent] reports whether [session]'s authentication is still live. It is checked
+     * before every request and pending publication after the first suspension, so a
+     * replaced authentication stops the entry ([ProfileEntryResult.Obsolete]).
+     */
     suspend fun enter(
         session: ProvisionedSession,
         onPending: (ProfileEntryResult.ShowReady) -> Unit,
+        isCurrent: () -> Boolean = { true },
     ): ProfileEntryResult {
         val snapshot = session.profileSnapshot
         if (snapshot is ProfileSnapshot.Found) {
@@ -31,7 +37,9 @@ internal class ProfileEntryCoordinator(
             }
 
             if (snapshot.profile.status == ProfileStatus.Draft) {
-                when (val home = readSettledHomeSnapshot(session) { getHomeSnapshot() }) {
+                val home = readSettledHomeSnapshot(session, isCurrent) { getHomeSnapshot() }
+                if (!isCurrent()) return ProfileEntryResult.Obsolete
+                when (home) {
                     is ApiResult.Success -> {
                         if (home.value.home.canRemainInHomeForProfileStatus()) {
                             return ProfileEntryResult.LoadHome(
@@ -64,7 +72,7 @@ internal class ProfileEntryCoordinator(
                 }
             }
 
-            return loadProfileCompletion(session, onPending)
+            return loadProfileCompletion(session, onPending, isCurrent)
         }
 
         return ProfileEntryResult.ShowReady(RealsRootUiState.Ready(session))
@@ -73,14 +81,18 @@ internal class ProfileEntryCoordinator(
     private suspend fun loadProfileCompletion(
         session: ProvisionedSession,
         onPending: (ProfileEntryResult.ShowReady) -> Unit,
+        isCurrent: () -> Boolean,
     ): ProfileEntryResult {
+        if (!isCurrent()) return ProfileEntryResult.Obsolete
         val loadingState = RealsRootUiState.Ready(
             session = session,
             photos = PhotoManagementUiState(loadingPhotos = true),
         )
         onPending(ProfileEntryResult.ShowReady(loadingState))
 
-        return when (val photos = getProfilePhotos()) {
+        val photos = getProfilePhotos()
+        if (!isCurrent()) return ProfileEntryResult.Obsolete
+        return when (photos) {
             is ApiResult.Success -> ProfileEntryResult.ShowReady(
                 loadingState.copy(
                     photos = PhotoManagementUiState(
@@ -121,4 +133,7 @@ internal sealed interface ProfileEntryResult {
     ) : ProfileEntryResult
 
     data object AccountDeletionPendingFromBackend : ProfileEntryResult
+
+    /** The session's authentication was replaced during the entry; nothing may be installed. */
+    data object Obsolete : ProfileEntryResult
 }
