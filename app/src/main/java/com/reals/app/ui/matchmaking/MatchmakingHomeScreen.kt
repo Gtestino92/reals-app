@@ -60,6 +60,9 @@ import com.reals.app.ui.common.FeedbackTone
 import com.reals.app.ui.common.RealsArchitecturalLines
 import com.reals.app.ui.common.RealsBrandSeal
 import com.reals.app.ui.common.RealsScreenHeader
+import com.reals.app.ui.common.ForegroundPollingGate
+import com.reals.app.ui.common.rememberForegroundPollingAllowed
+import com.reals.app.ui.common.runForegroundPolling
 import com.reals.app.ui.theme.RealsColors
 import com.reals.app.ui.theme.RealsRadii
 import com.reals.app.ui.theme.RealsType
@@ -124,10 +127,11 @@ fun MatchmakingHomeScreen(
     onChangePassword: (currentPassword: String, newPassword: String) -> Unit,
     onDeleteAccount: () -> Unit,
     onSupportReals: () -> Unit,
+    onOpenChangePassword: () -> Unit = {},
     /** The retained Home is unconfirmed: Search and its location preparation wait for reconciliation. */
     homeReconcileRequired: Boolean = false,
 ) {
-    if (screenModel == null && homeLoading) {
+    if (showsInitialHomeLoading(screenModel, homeLoading, homeError)) {
         LoadingHomeStateScreen()
         return
     }
@@ -258,8 +262,11 @@ fun MatchmakingHomeScreen(
         }
     }
 
+    val pollingAllowed = rememberForegroundPollingAllowed()
+    val homePollingGate = remember { ForegroundPollingGate() }
     if (model.shouldPollHome()) {
         LaunchedEffect(
+            pollingAllowed,
             model.matchmaking.inQueue,
             model.pendingActions.size,
             model.nextSteps.size,
@@ -269,21 +276,34 @@ fun MatchmakingHomeScreen(
             model.activeInteractionsSummary?.hasPendingSchedulingConnection,
             model.activeInteractionsSummary?.actionableConnectionCount,
         ) {
-            while (true) {
-                delay(HOME_POLL_INTERVAL_MILLIS.milliseconds)
-                nowMillis = System.currentTimeMillis()
-                onPollHome()
+            runForegroundPolling(
+                foreground = pollingAllowed,
+                gate = homePollingGate,
+                // Back in the foreground: read once now instead of a full interval later.
+                onReturn = {
+                    nowMillis = System.currentTimeMillis()
+                    onPollHome()
+                },
+            ) {
+                while (true) {
+                    delay(HOME_POLL_INTERVAL_MILLIS.milliseconds)
+                    nowMillis = System.currentTimeMillis()
+                    onPollHome()
+                }
             }
         }
     }
 
     if (model.shouldPollSecondChatAvailability(nowMillis)) {
-        LaunchedEffect(model.nextSteps) {
-            while (true) {
-                delay(model.nextSecondChatPollDelayMillis(System.currentTimeMillis()).milliseconds)
+        LaunchedEffect(model.nextSteps, pollingAllowed) {
+            while (pollingAllowed) {
+                val tick = model.nextSecondChatAvailabilityTick(System.currentTimeMillis())
+                delay(tick.delayMillis.milliseconds)
                 val currentNowMillis = System.currentTimeMillis()
                 nowMillis = currentNowMillis
-                onPollHome()
+                // The regular Home poll above already reads every interval; this clock adds
+                // a read only at an availability boundary.
+                if (tick.pollsHome) onPollHome()
                 if (!model.shouldPollSecondChatAvailability(currentNowMillis)) break
             }
         }
@@ -392,6 +412,7 @@ fun MatchmakingHomeScreen(
             onChangePassword = onChangePassword,
             onDeleteAccount = onDeleteAccount,
             onSupportReals = onSupportReals,
+            onOpenChangePassword = onOpenChangePassword,
             homeSurface = homeSurface,
             onOpenPendingSurface = { onHomeSurfaceChange(HomeSurface.Pending) },
             onBackHome = { onHomeSurfaceChange(HomeSurface.Overview) },
@@ -467,6 +488,7 @@ private fun MatchmakingIdleScreen(
     onChangePassword: (currentPassword: String, newPassword: String) -> Unit,
     onDeleteAccount: () -> Unit,
     onSupportReals: () -> Unit,
+    onOpenChangePassword: () -> Unit,
     homeSurface: HomeSurface,
     onOpenPendingSurface: () -> Unit,
     onBackHome: () -> Unit,
@@ -658,7 +680,8 @@ private fun MatchmakingIdleScreen(
                             contentColor = MaterialTheme.colorScheme.primary,
                         ),
                     ) {
-                        Text(if (homeLoading) "Preparando búsqueda..." else "Buscar chat")
+                        // Disabled while Home loads; the search's own progress has its own screen.
+                        Text("Buscar chat")
                     }
                     if (showManualLocationFallback) {
                         OutlinedButton(
@@ -738,6 +761,7 @@ private fun MatchmakingIdleScreen(
             onSignOut = onSignOut,
             onOpenNotifications = onOpenNotifications,
             onChangePassword = onChangePassword,
+            onOpenChangePassword = onOpenChangePassword,
             onDeleteAccount = onDeleteAccount,
             onSupportReals = onSupportReals,
         )

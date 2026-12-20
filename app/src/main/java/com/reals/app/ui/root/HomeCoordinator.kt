@@ -186,13 +186,15 @@ internal class HomeCoordinator(
         scope.launch {
             loadHomeForReady(
                 ready = current.copy(
+                    // The previous error stays until the retry resolves (replaced by its
+                    // result), so the error card and its retry action do not jump.
                     home = current.home.copy(
                         homeLoading = true,
-                        homeError = null,
                         homeMessage = null,
                     ),
                 ),
                 autoNavigateEngagements = current.home.screenModel?.matchmaking?.inQueue == true,
+                retainErrorWhileLoading = true,
             )
         }
     }
@@ -552,7 +554,8 @@ internal class HomeCoordinator(
         val operation = beginHomeOperation(current.session)
         scope.launch {
             val loading = current.copy(
-                home = current.home.copy(homeLoading = true, homeError = null, homeMessage = null),
+                // As in refreshHomeState: the error stays until the recovery resolves.
+                home = current.home.copy(homeLoading = true, homeMessage = null),
             )
             operation.publish(loading)
             reconcileQueueAndHome(
@@ -684,6 +687,7 @@ internal class HomeCoordinator(
         autoNavigateEngagements: Boolean = false,
         preloadedHome: HomeSnapshot? = null,
         allowDraftHomeWithoutInteractions: Boolean = false,
+        retainErrorWhileLoading: Boolean = false,
     ) {
         val operation = beginHomeOperation(ready.session)
         // Nothing, not even the loading state, is published for an obsolete authentication.
@@ -695,6 +699,7 @@ internal class HomeCoordinator(
             autoNavigateEngagements = autoNavigateEngagements,
             preloadedHome = preloadedHome,
             allowDraftHomeWithoutInteractions = allowDraftHomeWithoutInteractions,
+            retainErrorWhileLoading = retainErrorWhileLoading,
         )
     }
 
@@ -706,6 +711,7 @@ internal class HomeCoordinator(
         autoNavigateEngagements: Boolean = false,
         preloadedHome: HomeSnapshot? = null,
         allowDraftHomeWithoutInteractions: Boolean = false,
+        retainErrorWhileLoading: Boolean = false,
     ) {
         val allowDraftHome = allowDraftHomeWithoutInteractions || ready.home.allowDraftHomeWithoutInteractions
         val readyForHome = ready.copy(
@@ -728,7 +734,8 @@ internal class HomeCoordinator(
                 readyForHome.copy(
                     home = readyForHome.home.copy(
                         homeLoading = true,
-                        homeError = null,
+                        // A manual retry keeps its error until the read replaces it.
+                        homeError = readyForHome.home.homeError.takeIf { retainErrorWhileLoading },
                     ),
                 ),
             )

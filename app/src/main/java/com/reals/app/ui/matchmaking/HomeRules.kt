@@ -72,14 +72,28 @@ internal fun HomeScreenModel.shouldPollSecondChatAvailability(
 
 internal fun HomeScreenModel.nextSecondChatPollDelayMillis(
     nowMillis: Long = System.currentTimeMillis(),
-): Long {
+): Long = nextSecondChatAvailabilityTick(nowMillis).delayMillis
+
+/**
+ * One step of the second-chat availability clock. The regular Home poll already reads every
+ * [HOME_POLL_INTERVAL_MILLIS], so this clock polls only when its delay targets an
+ * `availableAt` boundary ([pollsHome]); otherwise it only advances the displayed time.
+ */
+internal data class SecondChatAvailabilityTick(val delayMillis: Long, val pollsHome: Boolean)
+
+internal fun HomeScreenModel.nextSecondChatAvailabilityTick(
+    nowMillis: Long = System.currentTimeMillis(),
+): SecondChatAvailabilityTick {
     val nextDueDelay = nextSteps
         .mapNotNull { it.secondChatAvailableAtInstant() }
         .map { it.toEpochMilli() - nowMillis }
         .filter { it in 1..SECOND_CHAT_POLL_INTERVAL_MILLIS }
         .minOrNull()
 
-    return nextDueDelay ?: SECOND_CHAT_POLL_INTERVAL_MILLIS
+    return SecondChatAvailabilityTick(
+        delayMillis = nextDueDelay ?: SECOND_CHAT_POLL_INTERVAL_MILLIS,
+        pollsHome = nextDueDelay != null,
+    )
 }
 
 private fun HomeNextStepItem.needsSecondChatAvailabilityPolling(nowMillis: Long): Boolean {

@@ -25,6 +25,7 @@ import com.reals.app.core.network.ApiError
 import com.reals.app.core.network.ErrorContext
 import com.reals.app.ui.common.ApiErrorFeedbackCard
 import com.reals.app.ui.common.SignOutConfirmationDialog
+import com.reals.app.ui.common.accountDeletionButtonLabel
 
 @Composable
 fun DeleteAccountSection(
@@ -132,7 +133,7 @@ fun DeleteAccountSection(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (loading) "Programando eliminación..." else "Eliminar cuenta")
+                    Text(accountDeletionButtonLabel(loading))
                 }
             }
         }

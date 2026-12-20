@@ -36,6 +36,10 @@ unresolved items remain open until a later report closes them.
   silent revalidation across session renewal (commit `370b965`, in Spanish).
 - [runtime-parity-ux-audit.md](runtime-parity-ux-audit.md): scoped Home, Activity, account, profile management and
   login UX audit for ANDROID-RUNTIME-PARITY-01 review R7: fixes, retained behavior and open gaps.
+- [home-retention-proposal.md](home-retention-proposal.md): proposal (not implemented) for retaining the confirmed
+  Home across engagement screens.
+- [android-maintenance-reconciliation.md](android-maintenance-reconciliation.md): parity classification against the
+  Web matrix, request-count changes and the prioritized maintenance backlog.
 
 ## Shared backend contract docs
 

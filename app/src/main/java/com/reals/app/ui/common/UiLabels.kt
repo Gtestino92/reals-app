@@ -22,6 +22,13 @@ fun ProfileStatus.userDescription(): String = when (this) {
     is ProfileStatus.Unknown -> "No pudimos leer el estado actual de tu perfil."
 }
 
+/**
+ * The one label for the recoverable account deletion request (`DELETE /api/me`) on every
+ * surface that offers it: the request schedules the deletion rather than deleting.
+ */
+fun accountDeletionButtonLabel(loading: Boolean): String =
+    if (loading) "Programando eliminación..." else "Eliminar cuenta"
+
 fun photoValidationLabel(value: String): String = when (value.uppercase()) {
     "VALIDATED", "APPROVED" -> "Aprobada"
     "PENDING", "PENDING_VALIDATION", "PROCESSING" -> "En revisión"

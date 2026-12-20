@@ -6,6 +6,7 @@ import com.reals.app.core.network.BackendErrorCode
 import com.reals.app.core.network.backendErrorCode
 import com.reals.app.core.network.isAccountBanned
 import com.reals.app.core.network.isAccountDeleted
+import com.reals.app.core.network.isAccountDeletionFinalized
 import com.reals.app.core.network.isTerminalAuthFailure
 import com.reals.app.data.repository.AuthOperationResult
 import com.reals.app.data.repository.ChangePasswordResult
@@ -419,6 +420,19 @@ internal class SessionCoordinator(
         }
     }
 
+    /**
+     * Opening the password dialog starts a new attempt: the previous attempt's error and its
+     * success notice are retired (Web clears them the same way). Ignored while a change runs.
+     */
+    fun clearChangePasswordFeedback() {
+        val current = uiState.value as? RealsRootUiState.Ready ?: return
+        if (current.changingPassword) return
+        if (current.account.changePasswordError == null && current.account.changePasswordMessage == null) return
+        uiState.value = current.copy(
+            account = current.account.copy(changePasswordError = null, changePasswordMessage = null),
+        )
+    }
+
     fun changePassword(
         currentPassword: String,
         newPassword: String,
@@ -472,7 +486,7 @@ internal class SessionCoordinator(
 
     fun reactivateAccount() {
         val current = uiState.value as? RealsRootUiState.AccountDeletionPending ?: return
-        if (current.reactivating || current.finalizingDeletion) return
+        if (current.reactivating || current.finalizingDeletion || current.isDeletionFinalized()) return
 
         scope.launch {
             val generation = authRepository.authenticationSessionId()
@@ -502,11 +516,16 @@ internal class SessionCoordinator(
 
     fun finalizeAccountDeletion() {
         val current = uiState.value as? RealsRootUiState.AccountDeletionPending ?: return
-        if (current.reactivating || current.finalizingDeletion) return
+        if (current.reactivating || current.finalizingDeletion || current.isDeletionFinalized()) return
 
         scope.launch {
+            // Like reactivation, the result belongs to the authentication session that sent it:
+            // it never signs out or restores recovery over a session that replaced it.
+            val generation = authRepository.authenticationSessionId()
             uiState.value = current.copy(finalizingDeletion = true, error = null)
-            when (val result = finalizeAccountDeletionUseCase()) {
+            val result = finalizeAccountDeletionUseCase()
+            if (!isCurrentAuthentication(generation)) return@launch
+            when (result) {
                 is ApiResult.Success -> {
                     clearLocalSessionAndShowLogin()
                 }
@@ -884,6 +903,10 @@ internal class SessionCoordinator(
         return statusCode == 404 ||
             (statusCode == 403 && backendErrorCode == BackendErrorCode.AccessDenied)
     }
+
+    /** A finalized deletion is terminal: recovery writes are refused, only leaving remains. */
+    private fun RealsRootUiState.AccountDeletionPending.isDeletionFinalized(): Boolean =
+        error?.isAccountDeletionFinalized() == true
 
     private suspend fun clearLocalSessionAndShowLogin(error: String? = null) {
         clearLocalSessionUseCase()

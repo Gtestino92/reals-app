@@ -318,6 +318,8 @@ class RealsRootViewModel(
         newPassword: String,
     ) = sessionCoordinator.changePassword(currentPassword, newPassword)
 
+    fun clearChangePasswordFeedback() = sessionCoordinator.clearChangePasswordFeedback()
+
     fun openNotificationPreferences() {
         val current = _uiState.value as? RealsRootUiState.Ready ?: return
         if (current.session.profileSnapshot !is ProfileSnapshot.Found || !current.shouldRenderHomeSurface()) return
@@ -656,6 +658,10 @@ class RealsRootViewModel(
     fun closeFirstChat() {
         val current = _uiState.value as? RealsRootUiState.FirstChat ?: return
         current.audioDraft?.deleteFile()
+        // An in-flight silent refresh would still send its remaining reads, whose result is
+        // discarded once the chat is gone.
+        silentFirstChatRefreshJob?.cancel()
+        silentFirstChatRefreshJob = null
         viewModelScope.launch {
             homeCoordinator.returnHome(current.session)
         }
@@ -984,6 +990,8 @@ class RealsRootViewModel(
         val current = _uiState.value as? RealsRootUiState.SecondChat ?: return
         if (!current.canReturnHomeNow()) return
         current.audioDraft?.deleteFile()
+        silentSecondChatRefreshJob?.cancel()
+        silentSecondChatRefreshJob = null
         viewModelScope.launch {
             homeCoordinator.returnHome(current.session)
         }
@@ -1226,7 +1234,9 @@ class RealsRootViewModel(
             val result = schedulingCoordinator.refresh(current, silent)
             val latest = currentSchedulingFor(generation, current) ?: return@launch
             if (latest.submitting || latest.manualBlock.loading) return@launch
-            _uiState.value = result
+            // The read owns the scheduling tuple only: a manual block that resolved (and
+            // failed) while it was in flight keeps its newer feedback.
+            _uiState.value = result.copy(manualBlock = latest.manualBlock)
         }
         schedulingRefreshJob = job
         job.invokeOnCompletion {

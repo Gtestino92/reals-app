@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -27,6 +28,9 @@ import com.reals.app.ui.common.ApiErrorFeedbackCard
 import com.reals.app.ui.common.RealsBrandDivider
 import com.reals.app.ui.common.RealsBrandSeal
 import com.reals.app.ui.common.SearchingDotsIndicator
+import com.reals.app.ui.common.ForegroundPollingGate
+import com.reals.app.ui.common.rememberForegroundPollingAllowed
+import com.reals.app.ui.common.runForegroundPolling
 import com.reals.app.ui.theme.RealsType
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -34,6 +38,17 @@ import kotlin.time.Duration.Companion.milliseconds
 private const val SEARCHING_CHAT_TITLE = "Buscando chat"
 
 const val SEARCHING_CHAT_BODY = "Estamos buscando alguien compatible. Cuando encontremos una persona, vas a entrar al chat automaticamente."
+/**
+ * The skeleton is only for a first load with nothing to show. A retry of a failed first load
+ * keeps the error and its disabled retry action visible (the retry retains the error until the
+ * read resolves) instead of swapping to the skeleton and back.
+ */
+internal fun showsInitialHomeLoading(
+    screenModel: HomeScreenModel?,
+    homeLoading: Boolean,
+    homeError: ApiError?,
+): Boolean = screenModel == null && homeLoading && homeError == null
+
 @Composable
 internal fun LoadingHomeStateScreen() {
     Column(
@@ -70,10 +85,14 @@ internal fun SearchingChatScreen(
     onLeaveQueue: () -> Unit,
 ) {
     if (canCancelSearch) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(HOME_POLL_INTERVAL_MILLIS.milliseconds)
-                onPollHome()
+        val pollingAllowed = rememberForegroundPollingAllowed()
+        val pollingGate = remember { ForegroundPollingGate() }
+        LaunchedEffect(pollingAllowed) {
+            runForegroundPolling(pollingAllowed, pollingGate, onReturn = onPollHome) {
+                while (true) {
+                    delay(HOME_POLL_INTERVAL_MILLIS.milliseconds)
+                    onPollHome()
+                }
             }
         }
     }

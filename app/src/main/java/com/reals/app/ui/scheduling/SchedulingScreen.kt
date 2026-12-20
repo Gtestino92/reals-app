@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,6 +66,9 @@ import com.reals.app.ui.common.ManualBlockConfirmationDialog
 import com.reals.app.ui.common.ManualBlockOverflowMenu
 import com.reals.app.ui.common.RealsBrandDivider
 import com.reals.app.ui.common.formatBackendContextualDateTime
+import com.reals.app.ui.common.ForegroundPollingGate
+import com.reals.app.ui.common.rememberForegroundPollingAllowed
+import com.reals.app.ui.common.runForegroundPolling
 import com.reals.app.ui.theme.RealsRadii
 import com.reals.app.ui.theme.RealsType
 import java.time.Instant
@@ -131,10 +135,16 @@ fun SchedulingScreen(
     val interactionBusy = loading || refreshing || submitting || manualBlockLoading
     val errorPlacement = schedulingErrorPlacement(stage, error)
 
-    LaunchedEffect(connectionId, negotiation?.status?.rawValue) {
-        while (negotiation?.status == NegotiationStatus.Pending) {
-            delay(7.seconds)
-            onRefresh()
+    val pollingAllowed = rememberForegroundPollingAllowed()
+    val pollingGate = remember { ForegroundPollingGate() }
+    LaunchedEffect(connectionId, negotiation?.status?.rawValue, pollingAllowed) {
+        if (negotiation?.status != NegotiationStatus.Pending) return@LaunchedEffect
+        // Back in the foreground: read once now instead of a full interval later.
+        runForegroundPolling(pollingAllowed, pollingGate, onReturn = onRefresh) {
+            while (negotiation?.status == NegotiationStatus.Pending) {
+                delay(7.seconds)
+                onRefresh()
+            }
         }
     }
 

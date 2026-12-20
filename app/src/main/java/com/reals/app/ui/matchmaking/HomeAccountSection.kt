@@ -41,6 +41,7 @@ import com.reals.app.core.network.ApiError
 import com.reals.app.core.network.ErrorContext
 import com.reals.app.ui.common.ApiErrorFeedbackCard
 import com.reals.app.ui.common.SignOutConfirmationDialog
+import com.reals.app.ui.common.accountDeletionButtonLabel
 import com.reals.app.ui.theme.RealsRadii
 
 @Composable
@@ -60,6 +61,8 @@ internal fun AccountSection(
     onChangePassword: (currentPassword: String, newPassword: String) -> Unit,
     onDeleteAccount: () -> Unit,
     onSupportReals: () -> Unit,
+    /** Retires the previous attempt's error and success notice before a new change. */
+    onOpenChangePassword: () -> Unit = {},
 ) {
     var changingPassword by rememberSaveable { mutableStateOf(false) }
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
@@ -193,6 +196,7 @@ internal fun AccountSection(
                     OutlinedButton(
                         onClick = {
                             clearChangePasswordDialog()
+                            onOpenChangePassword()
                             changingPassword = true
                         },
                         enabled = !busy,
@@ -228,7 +232,7 @@ internal fun AccountSection(
                 )
                 accountDeleteError?.let { ApiErrorFeedbackCard(it, ErrorContext.Account) }
                 OutlinedButton(onClick = { confirmingDelete = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (accountDeleteLoading) "Eliminando..." else "Eliminar cuenta")
+                    Text(accountDeletionButtonLabel(accountDeleteLoading))
                 }
             }
         }

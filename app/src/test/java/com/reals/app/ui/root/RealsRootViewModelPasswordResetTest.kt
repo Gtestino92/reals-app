@@ -111,6 +111,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -1415,6 +1416,128 @@ class RealsRootViewModelPasswordResetTest {
     }
 
     @Test
+    fun `reactivation failure keeps recovery with its error and releases the actions`() = runTest(dispatcher) {
+        val api = FakeRealsApi().apply { reactivateMeResponse = backendErrorResponse(503, "UNAVAILABLE") }
+        val authRepository = FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically)
+        val viewModel = viewModel(authRepository, api)
+        viewModel.setState(
+            RealsRootUiState.AccountDeletionPending(user = TestDtos.user(status = "DELETED").toDomain()),
+        )
+
+        viewModel.reactivateAccount()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.AccountDeletionPending
+        assertEquals(listOf("reactivateMe"), api.calls)
+        assertFalse(state.reactivating)
+        assertNotNull(state.error)
+        assertEquals(0, authRepository.signOutCalls)
+    }
+
+    @Test
+    fun `reactivation result after authentication replacement changes nothing`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            reactivateMeResponse = backendErrorResponse(503, "UNAVAILABLE")
+            beforeReactivateMeResponse = { gate.await() }
+        }
+        val authRepository = FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically)
+        val viewModel = viewModel(authRepository, api)
+        viewModel.setState(
+            RealsRootUiState.AccountDeletionPending(user = TestDtos.user(status = "DELETED").toDomain()),
+        )
+
+        viewModel.reactivateAccount()
+        runCurrent()
+        authRepository.authenticationIdentity = "replacement-auth-session"
+        val replacement = RealsRootUiState.Login(error = "signed out")
+        viewModel.setState(replacement)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("reactivateMe"), api.calls)
+        assertEquals(replacement, viewModel.uiState.value)
+    }
+
+    @Test
+    fun `finalized deletion response refuses further recovery writes`() = runTest(dispatcher) {
+        val api = FakeRealsApi()
+        val authRepository = FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically)
+        val viewModel = viewModel(authRepository, api)
+        val finalized = RealsRootUiState.AccountDeletionPending(
+            user = TestDtos.user(status = "DELETED").toDomain(),
+            error = ApiError.Backend(410, "ACCOUNT_DELETION_FINALIZED", "ACCOUNT_DELETION_FINALIZED", ""),
+        )
+        viewModel.setState(finalized)
+
+        viewModel.reactivateAccount()
+        viewModel.finalizeAccountDeletion()
+        advanceUntilIdle()
+
+        assertEquals(emptyList<String>(), api.calls)
+        assertEquals(finalized, viewModel.uiState.value)
+        assertEquals(0, authRepository.signOutCalls)
+    }
+
+    @Test
+    fun `deletion finalization result after authentication replacement changes nothing`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply { beforeFinalizeMyDeletionResponse = { gate.await() } }
+        val authRepository = FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically)
+        val viewModel = viewModel(authRepository, api)
+        viewModel.setState(
+            RealsRootUiState.AccountDeletionPending(user = TestDtos.user(status = "DELETED").toDomain()),
+        )
+
+        viewModel.finalizeAccountDeletion()
+        runCurrent()
+        // Another account signed in while the finalization was in flight.
+        authRepository.authenticationIdentity = "replacement-auth-session"
+        val replacement = RealsRootUiState.Ready(session = TestDomain.session())
+        viewModel.setState(replacement)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("finalizeMyDeletion"), api.calls)
+        assertEquals(replacement, viewModel.uiState.value)
+        assertEquals(0, authRepository.signOutCalls)
+    }
+
+    @Test
+    fun `opening the password dialog retires the previous attempt feedback`() = runTest(dispatcher) {
+        val viewModel = viewModel(FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically))
+        val home = RealsRootUiState.Ready(
+            session = TestDomain.session(),
+            account = AccountUiState(
+                changePasswordError = "La contraseña actual no es correcta.",
+                changePasswordMessage = "Contraseña actualizada.",
+            ),
+        )
+        viewModel.setState(home)
+
+        viewModel.clearChangePasswordFeedback()
+
+        val ready = viewModel.uiState.value as RealsRootUiState.Ready
+        assertNull(ready.account.changePasswordError)
+        assertNull(ready.account.changePasswordMessage)
+        assertEquals(home.home, ready.home)
+    }
+
+    @Test
+    fun `password feedback is kept while a change is running`() = runTest(dispatcher) {
+        val viewModel = viewModel(FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically))
+        val running = RealsRootUiState.Ready(
+            session = TestDomain.session(),
+            account = AccountUiState(changingPassword = true, changePasswordError = "previous"),
+        )
+        viewModel.setState(running)
+
+        viewModel.clearChangePasswordFeedback()
+
+        assertSame(running, viewModel.uiState.value)
+    }
+
+    @Test
     fun `change password duplicate calls are ignored while loading`() = runTest(dispatcher) {
         val authRepository = FakeFirebaseAuthRepository(PasswordResetResult.SentOrHandledGenerically)
         val viewModel = viewModel(authRepository)
@@ -1618,7 +1741,9 @@ class RealsRootViewModelPasswordResetTest {
     ) : FirebaseAuthRepository(ContextWrapper(null)) {
         override fun isConfigured(): Boolean = true
 
-        override fun authenticationSessionId(): String = "fake-auth-session"
+        /** Replaced to simulate a new authentication session (sign-out or another account). */
+        var authenticationIdentity = "fake-auth-session"
+        override fun authenticationSessionId(): String = authenticationIdentity
         override fun hasSignedInUser(): Boolean = true
         val resetRequests = mutableListOf<String>()
         val signInRequests = mutableListOf<String>()
