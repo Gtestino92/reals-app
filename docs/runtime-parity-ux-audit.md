@@ -15,6 +15,19 @@
 | Profile management | "Perfil actualizado." / "Filtros actualizados." and other profile feedback stayed on every later visit. | Reopening profile or search management clears profile feedback. | `RealsRootViewModelProfileRoutingTest`. |
 | Login | Google sign-in showed two progress labels (primary button "Ingresando..." or "Creando cuenta..." and the Google button). | The primary button keeps its idle label while Google reports progress. | Compile only. |
 
+### UX maintenance follow-up (`refactor/android-ux-maintenance`)
+
+Compared with the same pinned Web `5ffc110` (`src/auth/AccountDeletionRecovery.tsx`, `src/auth/session.ts`,
+`src/home/AccountSection.tsx`, `src/home/Home.tsx`).
+
+| Surface | Finding | Change | Evidence |
+| --- | --- | --- | --- |
+| Deletion recovery | "Reactivar cuenta" and "Eliminar definitivamente ahora" stayed enabled after an `ACCOUNT_DELETION_FINALIZED` response; a late finalization result could sign out or restore recovery over a newer session. | Both writes are disabled and refused once the deletion is final ("Mantener eliminación" stays); finalization is bound to its authentication session, like reactivation. | `AccountDeletionRecoveryScreenTest`, `RealsRootViewModelPasswordResetTest`. |
+| Account | The password dialog showed the previous attempt's error on reopening; "Contraseña actualizada." stayed until the next account operation. | Opening the dialog retires both (Web clears them on open); ignored while a change runs. | `RealsRootViewModelPasswordResetTest`. |
+| Account | The recoverable deletion request was labeled "Eliminando..." on Home and legal requirements and "Programando eliminación..." on profile screens. | One label, "Programando eliminación...", on every surface. | `UiLabelsTest`. |
+| Home | "Reintentar estado" cleared the error card when the retry started, so the block disappeared and reappeared on failure; the Search button read "Preparando búsqueda..." during any Home read. | The error and its disabled "Actualizando..." action stay until the retry resolves (also for queue recovery); Search keeps "Buscar chat" (disabled) as on Web. | `HomeOwnershipReconciliationTest`. |
+| Notifications | Retrying a failed preferences load swapped the error for the loading skeleton and back. | The error stays with its retry disabled ("Actualizando...") until the retry resolves. | `NotificationPreferencesCoordinatorTest`, `NotificationSettingsPresentationTest`. |
+
 ## Retained behavior
 
 - **Activity Back while Home loads.** The Activity Back buttons stay disabled during a foreground Home load. Since the
@@ -41,17 +54,35 @@
   blocking Home load (spinner, disabled actions, search button labeled "Preparando búsqueda..."), and a
   `SECOND_CHAT_STARTED` tap while Ready rebuilds Home with a full loader. Web reloads without visual reset. Changing these
   paths affects notification routing and automatic navigation and needs its own change with routing tests.
-- **Retry presentation.** A manual Home retry clears the error card until the read finishes, so the error block jumps.
-- **Password dialog error** from a previous attempt reappears when the dialog is reopened, and "Contraseña actualizada."
-  has no lifetime other than the next account operation. A fix needs a clear-feedback action plumbed to the dialog.
-- **Notification preferences** show a loading state on every visit; Web retains the confirmed model per owner.
-- **Account deletion labels** differ between Home account ("Eliminando...") and the deletion section
-  ("Programando eliminación...").
-- **Deletion recovery** keeps "Reactivar cuenta" enabled after a deletion-finalized error.
+- **Notification preferences** show a loading state on every visit; Web retains the confirmed model per owner. See the
+  design below; not implemented because it needs owner-bound state outside the screen.
+- **Deletion recovery without a status read.** Web also blocks recovery writes after any uncertain write until the user
+  runs "Consultar estado de la cuenta"; Android has no such read action, so only the terminal case is blocked.
 - **Manual sign-in** replaces the form with the full-screen session loader, whereas Web keeps the login screen.
+
+## Design: notification preferences retained per owner (not implemented)
+
+Today `NotificationPreferencesCoordinator.close()` resets the state, so every visit starts with a loading skeleton and a
+`GET /api/me/notification-preferences`. Retaining the confirmed model is a state-ownership change, not a screen fix:
+
+- **Owner binding.** Keep the last confirmed `NotificationPreferences` in the coordinator (not in the screen state),
+  keyed by `ProvisionedSession.authenticationSessionId` plus user id; drop it on sign-out, session replacement and
+  account deletion. A mismatching key is a miss.
+- **Display.** On open, a hit shows the retained model immediately with toggles disabled and revalidates with one GET
+  (no skeleton); the GET result replaces it. A miss keeps today's loading path. Writes stay disabled until the
+  revalidation confirms, so a toggle never builds on an unconfirmed model.
+- **Writes after close.** A save that resolves after the screen closed must update the retained model on success and
+  invalidate it on failure or uncertainty (network, 5xx, 408), instead of today's request-id drop. Reopening while a save
+  is in flight keeps waiting for it before the GET (existing behavior).
+- **Invalidation.** Retained data is advisory: every open still reads. No TTL is needed while every open revalidates.
+- **Cost.** Same request count per visit; removes the skeleton. Tests: owner change drops the model, late save success
+  and failure after close, reopen during a save, revalidation failure keeps the retained model with an error and toggles
+  disabled.
 
 ## Validation still required
 
 Physical QA on a device: Home with matchmaking unavailable plus a failed refresh, second-chat dismissal from Activity
 (success and failure), password change while Home polls, profile and search management reopen after a save, and Google
-sign-in labels.
+sign-in labels. For the UX maintenance follow-up: a finalized-deletion response on the recovery screen, reopening the
+password dialog after an error and after a success, the deletion label on Home, legal and profile screens, a failing
+then succeeding Home retry, and a notification-preferences retry with a slow network.
