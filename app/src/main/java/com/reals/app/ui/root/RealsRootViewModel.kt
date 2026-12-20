@@ -1228,7 +1228,9 @@ class RealsRootViewModel(
             val result = schedulingCoordinator.refresh(current, silent)
             val latest = currentSchedulingFor(generation, current) ?: return@launch
             if (latest.submitting || latest.manualBlock.loading) return@launch
-            _uiState.value = result
+            // The read owns the scheduling tuple only: a manual block that resolved (and
+            // failed) while it was in flight keeps its newer feedback.
+            _uiState.value = result.copy(manualBlock = latest.manualBlock)
         }
         schedulingRefreshJob = job
         job.invokeOnCompletion {

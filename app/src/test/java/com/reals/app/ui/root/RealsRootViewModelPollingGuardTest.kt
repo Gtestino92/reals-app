@@ -102,6 +102,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -1103,6 +1104,36 @@ class RealsRootViewModelPollingGuardTest {
         advanceUntilIdle()
 
         assertEquals(readsBefore + 1, reads)
+    }
+
+    @Test
+    fun `manual scheduling read cannot erase a manual block failure resolved while it was in flight`() = runTest(dispatcher) {
+        val readStarted = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            userBlockResponse = backendErrorResponse(503, "UNAVAILABLE")
+            beforeGetConnectionNegotiationResponse = {
+                readStarted.complete(Unit)
+                releaseRead.await()
+            }
+        }
+        val viewModel = viewModel(api)
+        viewModel.setState(schedulingState())
+
+        viewModel.refreshScheduling()
+        runCurrent()
+        readStarted.await()
+        viewModel.blockCurrentMatchParticipant()
+        runCurrent()
+        val blockFailed = viewModel.uiState.value as RealsRootUiState.Scheduling
+        assertNotNull(blockFailed.manualBlock.error)
+
+        releaseRead.complete(Unit)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RealsRootUiState.Scheduling
+        assertEquals(listOf("blockMatchParticipant"), api.calls.filter { it == "blockMatchParticipant" })
+        assertEquals(blockFailed.manualBlock, state.manualBlock)
     }
 
     @Test
