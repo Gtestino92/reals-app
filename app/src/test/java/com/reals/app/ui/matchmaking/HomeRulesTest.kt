@@ -83,6 +83,40 @@ class HomeRulesTest {
     }
 
     @Test
+    fun `second chat availability clock adds a Home read only at the availability boundary`() {
+        val model = emptyHomeScreenModel().copy(
+            nextSteps = listOf(
+                HomeNextStepItem.SecondChatAvailable(
+                    connectionId = "connection-second",
+                    matchId = "match-second",
+                    partnerDisplayName = "Partner",
+                    chatId = null,
+                    chatStatus = null,
+                    availableAt = "2026-06-20T18:00:00-03:00",
+                    expiresAt = "2026-06-20T20:00:00-03:00",
+                    durationMinutes = 120,
+                )
+            )
+        )
+
+        // Far from the boundary (and after it) the regular 5 s Home poll covers reads.
+        assertEquals(
+            SecondChatAvailabilityTick(delayMillis = 5_000L, pollsHome = false),
+            model.nextSecondChatAvailabilityTick(millis("2026-06-20T17:50:00-03:00")),
+        )
+        assertEquals(
+            SecondChatAvailabilityTick(delayMillis = 5_000L, pollsHome = false),
+            model.nextSecondChatAvailabilityTick(millis("2026-06-20T18:01:00-03:00")),
+        )
+        // Within one interval of availableAt the clock wakes at the boundary and reads Home.
+        assertEquals(
+            SecondChatAvailabilityTick(delayMillis = 3_000L, pollsHome = true),
+            model.nextSecondChatAvailabilityTick(millis("2026-06-20T17:59:57-03:00")),
+        )
+        assertEquals(3_000L, model.nextSecondChatPollDelayMillis(millis("2026-06-20T17:59:57-03:00")))
+    }
+
+    @Test
     fun `second chat availability polling stops after expiration`() {
         val model = emptyHomeScreenModel().copy(
             nextSteps = listOf(

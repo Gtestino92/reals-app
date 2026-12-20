@@ -281,10 +281,13 @@ fun MatchmakingHomeScreen(
     if (model.shouldPollSecondChatAvailability(nowMillis)) {
         LaunchedEffect(model.nextSteps) {
             while (true) {
-                delay(model.nextSecondChatPollDelayMillis(System.currentTimeMillis()).milliseconds)
+                val tick = model.nextSecondChatAvailabilityTick(System.currentTimeMillis())
+                delay(tick.delayMillis.milliseconds)
                 val currentNowMillis = System.currentTimeMillis()
                 nowMillis = currentNowMillis
-                onPollHome()
+                // The regular Home poll above already reads every interval; this clock adds
+                // a read only at an availability boundary.
+                if (tick.pollsHome) onPollHome()
                 if (!model.shouldPollSecondChatAvailability(currentNowMillis)) break
             }
         }
