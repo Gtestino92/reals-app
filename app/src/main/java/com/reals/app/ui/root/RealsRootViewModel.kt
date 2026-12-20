@@ -1213,6 +1213,9 @@ class RealsRootViewModel(
     fun refreshScheduling(silent: Boolean = false) {
         val current = _uiState.value as? RealsRootUiState.Scheduling ?: return
         if (current.refreshing || current.submitting || current.manualBlock.loading) return
+        // The initial read shares this screen's generation: a refresh while it is in flight
+        // would race it (either could install last), so the in-flight read is the refresh.
+        if (current.loading || schedulingOpenJob?.isActive == true) return
         if (schedulingRefreshJob?.isActive == true) return
         if (silent && silentSchedulingRefreshJob?.isActive == true) return
 
