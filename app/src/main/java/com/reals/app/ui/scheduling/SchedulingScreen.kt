@@ -66,7 +66,9 @@ import com.reals.app.ui.common.ManualBlockConfirmationDialog
 import com.reals.app.ui.common.ManualBlockOverflowMenu
 import com.reals.app.ui.common.RealsBrandDivider
 import com.reals.app.ui.common.formatBackendContextualDateTime
+import com.reals.app.ui.common.ForegroundPollingGate
 import com.reals.app.ui.common.rememberForegroundPollingAllowed
+import com.reals.app.ui.common.runForegroundPolling
 import com.reals.app.ui.theme.RealsRadii
 import com.reals.app.ui.theme.RealsType
 import java.time.Instant
@@ -134,21 +136,15 @@ fun SchedulingScreen(
     val errorPlacement = schedulingErrorPlacement(stage, error)
 
     val pollingAllowed = rememberForegroundPollingAllowed()
-    var pollingPausedInBackground by remember { mutableStateOf(false) }
+    val pollingGate = remember { ForegroundPollingGate() }
     LaunchedEffect(connectionId, negotiation?.status?.rawValue, pollingAllowed) {
         if (negotiation?.status != NegotiationStatus.Pending) return@LaunchedEffect
-        if (!pollingAllowed) {
-            pollingPausedInBackground = true
-            return@LaunchedEffect
-        }
         // Back in the foreground: read once now instead of a full interval later.
-        if (pollingPausedInBackground) {
-            pollingPausedInBackground = false
-            onRefresh()
-        }
-        while (negotiation?.status == NegotiationStatus.Pending) {
-            delay(7.seconds)
-            onRefresh()
+        runForegroundPolling(pollingAllowed, pollingGate, onReturn = onRefresh) {
+            while (negotiation?.status == NegotiationStatus.Pending) {
+                delay(7.seconds)
+                onRefresh()
+            }
         }
     }
 

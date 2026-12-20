@@ -60,7 +60,9 @@ import com.reals.app.ui.common.FeedbackTone
 import com.reals.app.ui.common.RealsArchitecturalLines
 import com.reals.app.ui.common.RealsBrandSeal
 import com.reals.app.ui.common.RealsScreenHeader
+import com.reals.app.ui.common.ForegroundPollingGate
 import com.reals.app.ui.common.rememberForegroundPollingAllowed
+import com.reals.app.ui.common.runForegroundPolling
 import com.reals.app.ui.theme.RealsColors
 import com.reals.app.ui.theme.RealsRadii
 import com.reals.app.ui.theme.RealsType
@@ -261,7 +263,7 @@ fun MatchmakingHomeScreen(
     }
 
     val pollingAllowed = rememberForegroundPollingAllowed()
-    var homePollingPausedInBackground by remember { mutableStateOf(false) }
+    val homePollingGate = remember { ForegroundPollingGate() }
     if (model.shouldPollHome()) {
         LaunchedEffect(
             pollingAllowed,
@@ -274,20 +276,20 @@ fun MatchmakingHomeScreen(
             model.activeInteractionsSummary?.hasPendingSchedulingConnection,
             model.activeInteractionsSummary?.actionableConnectionCount,
         ) {
-            if (!pollingAllowed) {
-                homePollingPausedInBackground = true
-                return@LaunchedEffect
-            }
-            // Back in the foreground: read once now instead of a full interval later.
-            if (homePollingPausedInBackground) {
-                homePollingPausedInBackground = false
-                nowMillis = System.currentTimeMillis()
-                onPollHome()
-            }
-            while (true) {
-                delay(HOME_POLL_INTERVAL_MILLIS.milliseconds)
-                nowMillis = System.currentTimeMillis()
-                onPollHome()
+            runForegroundPolling(
+                foreground = pollingAllowed,
+                gate = homePollingGate,
+                // Back in the foreground: read once now instead of a full interval later.
+                onReturn = {
+                    nowMillis = System.currentTimeMillis()
+                    onPollHome()
+                },
+            ) {
+                while (true) {
+                    delay(HOME_POLL_INTERVAL_MILLIS.milliseconds)
+                    nowMillis = System.currentTimeMillis()
+                    onPollHome()
+                }
             }
         }
     }
