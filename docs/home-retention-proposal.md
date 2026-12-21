@@ -124,7 +124,9 @@ Option A, with these decisions and refinements (CONFIRMED in code and covered by
   `isLoadedSessionCurrent`) by: the capture (`retainHomeFrom`, before it records or drops anything), the return
   operation and its queue recovery (every publication after each suspension), loads that consume the retained queue
   requirement, and the recovery of a superseded queue write. An obsolete return publishes nothing and never reads or
-  drops the live owner's retained Home or queue requirement.
+  drops the live owner's retained Home or queue requirement; it is rejected before it starts a Home operation, so it
+  never supersedes a live owner's read in flight. A queue recovery superseded before its coroutine runs publishes no
+  loading state and sends no read.
 - **Content.** Home, version and boundary (one value), whether a full read was still required, the local Search blocker
   and an affinity summary that is complete for the owner's profile. An affinity summary is not retained while a
   questionnaire write is in flight; an incomplete one keeps the previous complete summary of the same owner.
