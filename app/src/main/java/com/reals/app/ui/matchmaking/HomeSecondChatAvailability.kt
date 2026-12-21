@@ -34,7 +34,8 @@ internal fun HomeNextStepItem.canOpenSecondChatNow(
 /**
  * [nowMillis] is the device clock used for `availableAt`, `expiresAt` and read-only windows;
  * [elapsedRealtimeMillis] is the monotonic clock used with the item's backend clock for the
- * entry cutoff of a participant who has not joined ([unjoinedEntryWindow]).
+ * whole active window (`availableAt`, `entryClosesAt`, `expiresAt`) of a known unjoined
+ * participant ([unjoinedEntryWindow], [unjoinedServerNowMillis]).
  */
 internal fun HomeNextStepItem.secondChatHomePresentation(
     nowMillis: Long,
@@ -52,7 +53,9 @@ private fun HomeNextStepItem.activeSecondChatPresentation(
     nowMillis: Long,
     elapsedRealtimeMillis: Long,
 ): HomeSecondChatPresentation {
-    val now = Instant.ofEpochMilli(nowMillis)
+    // A known unjoined participant's window follows the backend clock, never the device clock;
+    // joined, unknown-attendance and clockless items keep the device clock.
+    val now = Instant.ofEpochMilli(unjoinedServerNowMillis(elapsedRealtimeMillis) ?: nowMillis)
     val availableAt = secondChatAvailableAtInstant()
     val expiresAt = secondChatExpiresAtInstant()
     val entry = unjoinedEntryWindow(elapsedRealtimeMillis)
@@ -131,15 +134,30 @@ internal enum class UnjoinedEntryWindow {
  * the chat screen and the backend still enforce the cutoff.
  */
 internal fun HomeNextStepItem.unjoinedEntryWindow(elapsedRealtimeMillis: Long): UnjoinedEntryWindow {
-    val (entryClosesAt, attendance, clock) = when (this) {
-        is HomeNextStepItem.SecondChatScheduled -> Triple(entryClosesAt, myAttendanceStatus, serverClock)
-        is HomeNextStepItem.SecondChatAvailable -> Triple(entryClosesAt, myAttendanceStatus, serverClock)
+    val (entryClosesAt, attendance) = when (this) {
+        is HomeNextStepItem.SecondChatScheduled -> entryClosesAt to myAttendanceStatus
+        is HomeNextStepItem.SecondChatAvailable -> entryClosesAt to myAttendanceStatus
         else -> return UnjoinedEntryWindow.NotApplicable
     }
     if (attendance?.uppercase() !in UNJOINED_SECOND_CHAT_ATTENDANCE) return UnjoinedEntryWindow.NotApplicable
     val cutoff = entryClosesAt.toInstantOrNull() ?: return UnjoinedEntryWindow.Unknown
-    val serverNow = clock?.estimatedServerTimeEpochMillis(elapsedRealtimeMillis) ?: return UnjoinedEntryWindow.Unknown
+    val serverNow = unjoinedServerNowMillis(elapsedRealtimeMillis) ?: return UnjoinedEntryWindow.Unknown
     return if (serverNow < cutoff.toEpochMilli()) UnjoinedEntryWindow.Open else UnjoinedEntryWindow.Closed
+}
+
+/**
+ * The estimated backend time for a known unjoined attendance (`PENDING`, `NO_SHOW`) whose item
+ * carries the snapshot's backend clock; null otherwise (joined, missing or unknown attendance,
+ * or no clock), where the device clock keeps applying.
+ */
+internal fun HomeNextStepItem.unjoinedServerNowMillis(elapsedRealtimeMillis: Long): Long? {
+    val (attendance, clock) = when (this) {
+        is HomeNextStepItem.SecondChatScheduled -> myAttendanceStatus to serverClock
+        is HomeNextStepItem.SecondChatAvailable -> myAttendanceStatus to serverClock
+        else -> return null
+    }
+    if (attendance?.uppercase() !in UNJOINED_SECOND_CHAT_ATTENDANCE) return null
+    return clock?.estimatedServerTimeEpochMillis(elapsedRealtimeMillis)
 }
 
 private val UNJOINED_SECOND_CHAT_ATTENDANCE = setOf("PENDING", "NO_SHOW")

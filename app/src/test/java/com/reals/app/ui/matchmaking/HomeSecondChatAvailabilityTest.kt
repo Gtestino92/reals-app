@@ -253,6 +253,88 @@ class HomeSecondChatAvailabilityTest {
         assertFalse(item.canOpenSecondChatNow(millis("2026-06-20T20:00:00-03:00"), elapsedAt("2026-06-20T20:00:00-03:00")))
     }
 
+    /** A backend clock reading [serverTime] at the monotonic reading [RECEIVED_AT]. */
+    private fun clockAt(serverTime: String) = ServerClockSnapshot(millis(serverTime), RECEIVED_AT)
+
+    @Test
+    fun `a device clock ahead never opens an unjoined entry before availableAt`() {
+        // The device reads 18:05 (after availableAt 18:00) while the backend is at 17:55.
+        val item = cutoffSecondChat(attendance = "PENDING", clock = clockAt("2026-06-20T17:55:00-03:00"))
+
+        val presentation = item.secondChatHomePresentation(millis("2026-06-20T18:05:00-03:00"), RECEIVED_AT)
+
+        assertEquals(SecondChatHomeState.Waiting, presentation?.state)
+        assertFalse(presentation?.canOpenChat == true)
+        assertFalse(item.canOpenSecondChatNow(millis("2026-06-20T18:05:00-03:00"), RECEIVED_AT))
+    }
+
+    @Test
+    fun `a device clock behind never delays an unjoined entry past availableAt`() {
+        val elapsedFiveMinutes = RECEIVED_AT + 5 * 60_000L
+        for (serverAt in listOf("2026-06-20T18:00:00-03:00", "2026-06-20T18:05:00-03:00")) {
+            // The device reads 17:55 while the backend reached availableAt (equality opens).
+            val item = cutoffSecondChat(attendance = "NO_SHOW", available = true, clock = clockAt(serverAt))
+            assertEquals(
+                SecondChatHomeState.Open,
+                item.secondChatHomePresentation(millis("2026-06-20T17:55:00-03:00"), RECEIVED_AT)?.state,
+            )
+        }
+        // Waiting until the monotonic clock carries the backend time to availableAt.
+        val waiting = cutoffSecondChat(attendance = "PENDING", clock = clockAt("2026-06-20T17:55:00-03:00"))
+        val device = millis("2026-06-20T17:40:00-03:00")
+        assertEquals(SecondChatHomeState.Waiting, waiting.secondChatHomePresentation(device, elapsedFiveMinutes - 1)?.state)
+        assertEquals(SecondChatHomeState.Open, waiting.secondChatHomePresentation(device, elapsedFiveMinutes)?.state)
+    }
+
+    @Test
+    fun `an unjoined participant's absolute expiry follows the backend clock in both directions`() {
+        // A cutoff after the expiry isolates the absolute-expiry gate.
+        val lateCutoff = "2026-06-20T20:30:00-03:00"
+        val behind = cutoffSecondChat(
+            attendance = "PENDING",
+            entryClosesAt = lateCutoff,
+            clock = clockAt("2026-06-20T20:00:00-03:00"),
+        )
+        val ahead = cutoffSecondChat(
+            attendance = "PENDING",
+            entryClosesAt = lateCutoff,
+            clock = clockAt("2026-06-20T19:59:59-03:00"),
+        )
+
+        // Device behind (19:00) while the backend reached the expiry: closed.
+        val expired = behind.secondChatHomePresentation(millis("2026-06-20T19:00:00-03:00"), RECEIVED_AT)
+        assertEquals(SecondChatHomeState.Expired, expired?.state)
+        assertFalse(expired?.canOpenChat == true)
+        // Device ahead (20:30) while the backend is before the expiry: still open.
+        assertEquals(
+            SecondChatHomeState.Open,
+            ahead.secondChatHomePresentation(millis("2026-06-20T20:30:00-03:00"), RECEIVED_AT)?.state,
+        )
+    }
+
+    @Test
+    fun `joined, legacy and clockless items keep the device clock for availableAt and expiry`() {
+        val backendBefore = clockAt("2026-06-20T17:55:00-03:00")
+        val deviceAfterAvailable = millis("2026-06-20T18:05:00-03:00")
+        val joined = cutoffSecondChat(
+            attendance = "ON_TIME",
+            chatId = "chat-second",
+            chatStatus = "ACTIVE",
+            clock = backendBefore,
+        )
+        val legacy = cutoffSecondChat(attendance = null, clock = backendBefore)
+
+        assertEquals(SecondChatHomeState.Open, joined.secondChatHomePresentation(deviceAfterAvailable, RECEIVED_AT)?.state)
+        assertEquals(SecondChatHomeState.Open, legacy.secondChatHomePresentation(deviceAfterAvailable, RECEIVED_AT)?.state)
+        assertEquals(
+            SecondChatHomeState.Expired,
+            joined.secondChatHomePresentation(millis("2026-06-20T20:00:00-03:00"), RECEIVED_AT)?.state,
+        )
+        // An unjoined item without a backend clock never opens, and its waiting state uses the device clock.
+        val clockless = cutoffSecondChat(attendance = "PENDING", clock = null)
+        assertEquals(SecondChatHomeState.Preparing, clockless.secondChatHomePresentation(deviceAfterAvailable, RECEIVED_AT)?.state)
+    }
+
     @Test
     fun `a missing or malformed cutoff or backend clock never authorizes an unjoined entry`() {
         val before = elapsedAt("2026-06-20T18:12:00-03:00")
