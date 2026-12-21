@@ -618,6 +618,8 @@ internal class HomeCoordinator(
 
     /** [loading] already requires queue reconciliation; its caller notice and surface are kept. */
     private suspend fun recoverQueueAndHomeFor(operation: HomeOperation, loading: RealsRootUiState.Ready) {
+        // A recovery superseded before it runs publishes no loading state and sends no read.
+        if (!operation.isCurrent()) return
         operation.publish(loading)
         reconcileQueueAndHome(
             operation = operation,
@@ -774,12 +776,12 @@ internal class HomeCoordinator(
         requireLiveAuthentication: Boolean = false,
     ) {
         // A load that consumes the retained queue requirement is bound to the live authentication.
-        val operation = beginHomeOperation(
-            session = ready.session,
-            requireLiveAuthentication = requireLiveAuthentication ||
-                queueReconcileOwner == ready.session.profileOwnerKey(),
-        )
-        // Nothing, not even the loading state, is published for an obsolete authentication.
+        val liveBound = requireLiveAuthentication || queueReconcileOwner == ready.session.profileOwnerKey()
+        // An obsolete authentication is rejected before it supersedes the live owner's operation:
+        // it never advances the shared generation, publishes or reads.
+        if (liveBound && !isLiveOwner(ready.session)) return
+        val operation = beginHomeOperation(session = ready.session, requireLiveAuthentication = liveBound)
+        // Nothing, not even the loading state, is published for an obsolete operation.
         if (!operation.isCurrent()) return
         // A fresh or seeded Ready must not forget an uncertain queue write recorded for this
         // owner: Home and the queue are read together, never the write replayed.

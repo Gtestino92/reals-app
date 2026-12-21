@@ -815,6 +815,59 @@ class HomeRetentionTest {
     }
 
     @Test
+    fun `an obsolete return invoked while the live owner's return is held never stalls it`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 21)
+            beforeGetHomeResponse = { gate.await() }
+        }
+        val state = MutableStateFlow<RealsRootUiState>(firstChat(replacementSession))
+        val coordinator = coordinator(api, state, this)
+        liveAuthenticationSessionId = replacementSession.authenticationSessionId
+        coordinator.retainHomeFrom(readyWith(version = 20, session = replacementSession))
+
+        // B (the live owner) returns; its read is held.
+        coordinator.returnHomeLaunched(this, session = replacementSession)
+        runCurrent()
+        val loading = state.value as RealsRootUiState.Ready
+        assertTrue(loading.home.homeLoading)
+
+        // A late return of the replaced authentication (same user and profile) arrives meanwhile.
+        coordinator.returnHome(defaultSession)
+        runCurrent()
+        assertSame(loading, state.value)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val ready = state.value as RealsRootUiState.Ready
+        assertSame(replacementSession, ready.session)
+        assertEquals(21L, ready.home.homeStatusVersion)
+        assertFalse(ready.home.homeLoading)
+        assertEquals(HomeReconcileNeed.None, ready.home.homeReconcile)
+        assertEquals(listOf("getHomeSnapshot"), api.calls)
+    }
+
+    @Test
+    fun `a queue recovery superseded before it runs publishes nothing and sends no read`() = runTest {
+        val api = FakeRealsApi().apply {
+            homeSnapshotResponseQueue += snapshotDto(version = 9)
+            queueStatusResponse = Response.success(TestDtos.queueStatus(inQueue = false))
+        }
+        val start = readyWith(version = 3, reconcile = HomeReconcileNeed.Queue)
+        val state = MutableStateFlow<RealsRootUiState>(start)
+        val coordinator = coordinator(api, state, this)
+
+        coordinator.refreshHomeState()
+        // The user opens an engagement before the queued recovery coroutine runs.
+        val away = firstChat()
+        state.value = away
+        advanceUntilIdle()
+
+        assertSame(away, state.value)
+        assertTrue(api.calls.isEmpty())
+    }
+
+    @Test
     fun `a stale capture never replaces the live owner's retained Home or queue requirement`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val api = FakeRealsApi().apply {
