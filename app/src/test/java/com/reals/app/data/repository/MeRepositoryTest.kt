@@ -1,6 +1,7 @@
 package com.reals.app.data.repository
 
 import com.reals.app.core.network.ApiError
+import com.reals.app.core.time.ServerClockSnapshot
 import com.reals.app.data.dto.NotificationPreferencesResponseDto
 import com.reals.app.domain.model.NotificationPreferences
 import com.reals.app.domain.model.HomeNextStep
@@ -14,6 +15,7 @@ import com.reals.app.testutil.successValue
 import com.reals.app.testutil.testApiExecutor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,6 +36,31 @@ class MeRepositoryTest {
         assertEquals(2, home.nextSteps.size)
         assertEquals(1, home.activeInteractionsSummary.activeInitialCount)
         assertEquals(1, home.passiveNotices.size)
+    }
+
+    @Test
+    fun `getHomeSnapshot stamps the Home with its backend clock and monotonic receipt time`() = runBlocking {
+        var elapsed = 7_000L
+        val stamped = MeRepository(api, tokenProvider, testApiExecutor(), elapsedRealtimeClock = { elapsed })
+        api.homeResponse = retrofit2.Response.success(TestDtos.home())
+        api.homeStatusResponse = retrofit2.Response.success(TestDtos.homeStatus(version = 3))
+
+        val snapshot = stamped.getHomeSnapshot().successValue()
+        elapsed = 9_000L
+
+        assertEquals(
+            ServerClockSnapshot(java.time.Instant.parse(TestDtos.now).toEpochMilli(), 7_000L),
+            snapshot.home.serverClock,
+        )
+    }
+
+    @Test
+    fun `getHomeSnapshot without a parseable backend clock leaves the Home clock unknown`() = runBlocking {
+        val stamped = MeRepository(api, tokenProvider, testApiExecutor(), elapsedRealtimeClock = { 7_000L })
+        api.homeResponse = retrofit2.Response.success(TestDtos.home())
+        api.homeStatusResponse = retrofit2.Response.success(TestDtos.homeStatus(version = 3).copy(serverTime = "not-a-date"))
+
+        assertNull(stamped.getHomeSnapshot().successValue().home.serverClock)
     }
 
     @Test

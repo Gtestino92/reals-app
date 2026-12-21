@@ -33,18 +33,16 @@
 - Photo cache key without the URL query string (INFERRED safe: explicit eviction on replacement; UNVERIFIED whether
   the backend ever reuses a photo id for new content).
 
-### Remaining defects (candidates, not fixed)
+### Remaining defects
 
-- **Home second chat entry cutoff.** The Home card uses absolute expiry only; `entryClosesAt` is mapped but unused on
-  Home, so "Entrar" may be offered to a participant who has not joined after the entry cutoff (backend rejects).
-  INFERRED; the chat screen itself honors the cutoff.
-- **Queue reconciliation lost across an engagement round trip.** `returnHome` builds a new Home with
-  `homeReconcile = None` (CONFIRMED). Addressed by the retention proposal.
+- **Home second chat entry cutoff.** Fixed in ANDROID-HOME-RETENTION-01 (C).
+- **Queue reconciliation lost across an engagement round trip.** Fixed in ANDROID-HOME-RETENTION-01 (A).
 
 ### Deferred architectural work
 
-- Cross-screen Home retention (`home-retention-proposal.md`, recommended Option A).
-- Silent reloads for automatic and notification triggers (`ReloadHome`, `SECOND_CHAT_STARTED`).
+- Cross-screen Home retention: done (ANDROID-HOME-RETENTION-01 A).
+- Reloads for automatic and notification triggers (`ReloadHome`, `SECOND_CHAT_STARTED`): done without visual reset
+  (ANDROID-HOME-RETENTION-01 B); they remain authoritative foreground reads with actions disabled until confirmed.
 - Notification preferences retained per owner (design in `runtime-parity-ux-audit.md`).
 - Manual sign-in keeping the login form instead of the full-screen loader.
 - Deletion recovery "Consultar estado" read and uncertainty gate (adds a user action: owner decision).
@@ -99,17 +97,77 @@ Based on `development` at `cd9e0f0`; backend reference `cf91fad`, Web reference 
 | Concurrent recovery of one audio | one full history GET per caller | one shared audio-URL GET | Measured: `ChatHistoryOwnerAudioRenewalTest` |
 | Recovery storm (many audios) | unbounded | at most 6 per rolling 60 s; none until `Retry-After` after `429`, counted from receipt | Measured: `ChatHistoryOwnerAudioRenewalTest` |
 
+## ANDROID-HOME-RETENTION-01 (`refactor/android-home-retention`)
+
+Based on `development` at `bf27b61`; Ops policy `0598252`, backend reference `cf91fad`, Web reference `5ffc110`.
+Evidence labels as above.
+
+| Component | Status |
+| --- | --- |
+| A. Home retention (Option A) | Implemented; see [as built](home-retention-proposal.md#as-built-android-home-retention-01). The retained Home is display-only, owner- and live-authentication-bound, shown with actions disabled until a confirmed snapshot read, and never routed from. The queue requirement is kept per owner independently of it. Review corrections H1–H3 below. |
+| B. Home reconciliation paths | Ordinary returns, external-notification returns, `SECOND_CHAT_STARTED` (on Home, from engagements and pending after legal or session load), first chat and visual approval `ReloadHome` all go through `returnHome`, keeping caller message, surface and auto-entry intent. Mutation priority, operation generations, foreground polling gates, FCM handling, domain expiry and the status-first management return are unchanged. |
+| C. Second Chat entry cutoff | Implemented (CONFIRMED against backend `cf91fad` `docs/commons/api.md`): unjoined (`PENDING`, `NO_SHOW`) participants lose entry when `serverTime >= entryClosesAt`, equality included; joined participants keep the conversation; read-only history is unaffected. Since review H4 the comparison uses the backend clock of the Home snapshot that produced the card (`statusBefore.serverTime`, stamped with the monotonic receipt time and carried with the Home data, including the retained Home), advanced by elapsed realtime; device wall-clock changes do not affect it. For an unjoined participant, a missing or malformed cutoff or clock never authorizes entry (the card stays visible with entry disabled); a missing or unknown attendance keeps the absolute-expiry behavior. For a known unjoined participant with a backend clock, the same estimated backend time also gates `availableAt` and the absolute expiry, so a fast or slow device clock neither opens entry early nor keeps it past expiry. Joined, unknown-attendance and clockless items and read-only windows keep the device clock (no broader clock change); the availability tick that refreshes the card still targets `availableAt` on the device clock, so a fast device re-evaluates at the regular tick or Home poll. |
+| D1. Production photo-minimum copy | Audited, no defect: no hardcoded minimum; the maximum shown (9) matches backend. |
+| D2. Filtered blocked-pair pagination | Audited, no defect (INFERRED from code and contract; not executed against a backend). |
+| D3. Manual login loading and action state | Audited, no localized defect: every login action is disabled while a sign-in, sign-up, Google or reset request is busy (coordinator guard and UI), and the primary button shows progress. Keeping the form instead of the full-screen loader during backend bootstrap changes the session state machine; deferred (task 6). |
+
+| Flow | Before | After | Basis |
+| --- | --- | --- | --- |
+| Return from first chat, second chat, scheduling or visual approval (retained ACTIVE Home) | skeleton; 1 snapshot GET + 2 affinity GETs (catalog, answers) when the Home screen re-entered | retained Home at once; 1 snapshot GET, 0 affinity GETs | Measured: `RealsRootViewModelHomeRetentionTest` (the affinity load is invoked as the Home screen effect does; the effect itself is INFERRED) |
+| Return without a retained Home (cold, other owner, cleared) | skeleton; 1 snapshot + 2 affinity | unchanged | Measured: `RealsRootViewModelHomeRetentionTest` |
+| `SECOND_CHAT_STARTED` opened on Home | full loader; 1 snapshot + 2 affinity | current Home stays; 1 snapshot, 0 affinity | Measured: `RealsRootViewModelHomeRetentionTest` |
+| Return with an uncertain queue write recorded | 1 snapshot GET; requirement lost | 1 snapshot + 1 queue GET until confirmed; 1 snapshot afterwards | Measured: `HomeRetentionTest` (necessary reconciliation, not a regression) |
+| Unsettled return read | 2 snapshot GETs | unchanged; retained Home kept, reconciliation required | Measured: `HomeRetentionTest` |
+| Notification or retry during a return read | 2 snapshot GETs, older result discarded | unchanged (both reads necessary) | Measured: `HomeRetentionTest` |
+| Silent poll during a return read | 0 | unchanged | Measured: `HomeRetentionTest` |
+
+| Return while a queue write of the owner is outstanding (review H1) | 1 snapshot GET; the write's result discarded and membership settled on pre-write reads | 1 snapshot + 1 queue GET, kept unsettled (retry shown); when the write ends (unless definitely rejected) 1 snapshot + 1 queue GET recover it | Measured: `HomeRetentionTest` (race path only) |
+| A queue write ends during the recovery reads | n/a | 2 snapshot + 2 queue GETs (one bounded follow-up sample) | Measured: `HomeRetentionTest` |
+| Late definite rejection of a superseded write | n/a | 0 extra; the explicit retry reads 1 snapshot + 1 queue | Measured: `HomeRetentionTest` |
+| Notification refresh on Home while an admission is outstanding | 1 snapshot GET; admission result discarded | 1 snapshot + 1 queue GET, then recovery when the POST ends | Measured: `HomeRetentionTest` |
+| Old owner's write ending after a same-UID replacement | n/a | 0 extra for the new owner | Measured: `HomeRetentionTest` |
+
+Polling intervals and normal-path requests are unchanged; requests were added only on queue-write race paths. The
+entry cutoff clock adds no request (it reuses the snapshot's `statusBefore.serverTime`).
+
+### Review corrections (H1–H4, independent review of `389a897`)
+
+- **H1 queue writes.** Uncertainty is cleared only by a sample that follows every write of the owner, with no write
+  started or ended during it; superseded writes record their own uncertainty when they end. See
+  [as built](home-retention-proposal.md#as-built-android-home-retention-01).
+- **H2 live authentication.** Return, capture, retained-queue recovery and superseded-write recovery check the live
+  authentication session id directly; an obsolete invocation publishes nothing and leaves the live owner's retained
+  state alone. Re-review of `4853574`: an obsolete return is rejected before it advances the shared operation
+  generation (it can no longer stall a live owner's held read), and a queue recovery checks ownership before it
+  publishes its loading state or reads.
+- **H3 display-only Home.** Home-origin engagement actions are disabled in the UI and ignored by their handlers until a
+  confirmed read, including after failed or unsettled reads; retry, navigation, notifications and confirmed routing
+  are unchanged.
+- **H4 entry cutoff clock.** Backend snapshot clock plus monotonic elapsed time (row C); since the re-review also for
+  the `availableAt` and absolute-expiry gates of a known unjoined participant.
+- **Test fixtures.** The shared root ViewModel test auth fake now reports the `TestDomain` session as the live
+  authentication (as after a real load); before, it reported an unrelated id that the new direct check correctly
+  treats as obsolete.
+
+Remaining limitations: the retained Home can show a stale partner name or card during the read window (as on Web),
+with engagement actions disabled; process death loses it (cold start reads); the entry-cutoff clock is the snapshot's
+backend time plus elapsed realtime, so it is as old as the last confirmed read plus local elapsed time (it is not
+resynchronized by status polls, and a device reboot cannot occur without process death); a known unjoined
+participant's whole active window follows it, while joined and legacy items keep the device clock; an unjoined card with a
+missing cutoff shows entry disabled until a Home with a cutoff arrives; Compose-level enabling of the cards is covered
+by code review, not by UI tests (handlers are unit-tested). Physical QA was not performed.
+
 ## Next maintenance tasks
 
 | # | Task | Dependencies | Estimate |
 | --- | --- | --- | --- |
-| 1 | Honor `entryClosesAt` on the Home second chat card for participants who have not joined (verify the Home clock source first). | none | S |
-| 2 | Implement Home retention Option A (no skeleton, queue reconciliation preserved, no affinity re-reads). | owner approval; runtime-parity branch merged | M |
-| 3 | Silent Home reconciliation for automatic and notification triggers, reusing the retained Home. | task 2 | M |
+| 1 | Honor `entryClosesAt` on the Home second chat card for participants who have not joined (verify the Home clock source first). | done (ANDROID-HOME-RETENTION-01) | S |
+| 2 | Implement Home retention Option A (no skeleton, queue reconciliation preserved, no affinity re-reads). | done (ANDROID-HOME-RETENTION-01) | M |
+| 3 | Silent Home reconciliation for automatic and notification triggers, reusing the retained Home. | done (ANDROID-HOME-RETENTION-01) | M |
 | 4 | Notification preferences retained per owner (advisory cache, revalidate on open, late saves after close). | owner approval | M |
-| 5 | Close the UNVERIFIED contract audits: production photo-minimum copy, filtered blocked-pair pagination (first chat terminal precedence was verified in ANDROID-CHAT-PARITY-01). Findings first. | none | M (S each) |
-| 6 | Keep the login form busy during manual sign-in; restoration keeps its loader. | runtime-parity session binding | S–M |
-| 7 | Device QA pass for this branch and the runtime-parity branch (list in the delivery report). | device access | S |
+| 5 | Close the UNVERIFIED contract audits: production photo-minimum copy, filtered blocked-pair pagination (first chat terminal precedence was verified in ANDROID-CHAT-PARITY-01). Findings first. | done, no defect (ANDROID-HOME-RETENTION-01 D) | M (S each) |
+| 6 | Keep the login form busy during manual sign-in; restoration keeps its loader. Action state audited without defect; the remaining change is the session-loader transition. | runtime-parity session binding | S–M |
+| 7 | Device QA pass for this branch, the runtime-parity branch and ANDROID-HOME-RETENTION-01 (list in the delivery report). | device access | S |
 
 Web documentation corrections for the Web owner (not edited here): the matrix row stating the Android owner preview
 is missing, and the counterpart-audio row, which overstates the Android gap (targeted audio-URL renewal is now

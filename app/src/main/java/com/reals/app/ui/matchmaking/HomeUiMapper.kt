@@ -115,6 +115,7 @@ class HomeUiMapper {
                             durationMinutes = nextStep.secondChat?.durationMinutes,
                             myAttendanceStatus = nextStep.secondChat?.myAttendanceStatus?.rawValue,
                             requiresAction = nextStep.requiresAction,
+                            serverClock = serverClock,
                         )
                     }
 
@@ -134,6 +135,7 @@ class HomeUiMapper {
                             durationMinutes = nextStep.secondChat?.durationMinutes,
                             myAttendanceStatus = nextStep.secondChat?.myAttendanceStatus?.rawValue,
                             requiresAction = nextStep.requiresAction,
+                            serverClock = serverClock,
                         )
                     }
 

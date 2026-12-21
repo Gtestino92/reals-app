@@ -618,6 +618,9 @@ internal class SessionCoordinator(
     private fun isCurrentAuthentication(generation: String): Boolean =
         authRepository.authenticationSessionId() == generation
 
+    /** The live authentication session id; a new login or sign-out replaces it. */
+    fun liveAuthenticationSessionId(): String = authRepository.authenticationSessionId()
+
     /**
      * Authentication generation of each session handed to a load callback. The callback
      * may suspend (legal gate) before installing; [isLoadedSessionCurrent] lets it drop

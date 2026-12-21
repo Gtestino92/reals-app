@@ -499,6 +499,8 @@ private fun MatchmakingIdleScreen(
     var accountExpanded by rememberSaveable(profile.id) { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val busy = homeLoading || accountDeleteLoading || changePasswordLoading
+    // A retained or failed Home is display-only until a read confirms it (retry stays enabled).
+    val engagementBusy = busy || searchBlocked
     val canSearch = screenModel.matchmaking.canSearch && !searchBlocked
     val blockedReason = screenModel.matchmaking.blockedReason
     val pendingPresentation = homePendingPresentation(screenModel, nowMillis)
@@ -525,6 +527,8 @@ private fun MatchmakingIdleScreen(
         PendingInteractionsScreen(
             presentation = pendingPresentation,
             busy = busy,
+            engagementBusy = engagementBusy,
+            onRetryHome = onRefreshHome,
             homeError = homeError,
             homeMessage = homeMessage,
             nowMillis = nowMillis,
@@ -596,6 +600,7 @@ private fun MatchmakingIdleScreen(
         HomePriorityBlock(
             presentation = pendingPresentation,
             busy = busy,
+            engagementBusy = engagementBusy,
             nowMillis = nowMillis,
             onOpenPending = onOpenPendingSurface,
             onOpenVisualApproval = onOpenVisualApproval,
@@ -603,7 +608,7 @@ private fun MatchmakingIdleScreen(
         )
         HomeFirstChatsBlock(
             firstChats = pendingPresentation.firstChats,
-            busy = busy,
+            busy = engagementBusy,
             onOpenFirstChat = onOpenFirstChat,
         )
         HomePendingSummaryCard(

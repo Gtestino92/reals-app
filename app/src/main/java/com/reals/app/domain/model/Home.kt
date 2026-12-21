@@ -1,5 +1,7 @@
 package com.reals.app.domain.model
 
+import com.reals.app.core.time.ServerClockSnapshot
+
 data class HomeState(
     val profileStatus: ProfileStatus?,
     val matchmaking: HomeMatchmaking,
@@ -7,6 +9,12 @@ data class HomeState(
     val pendingActions: List<HomePendingAction>,
     val nextSteps: List<HomeNextStep>,
     val passiveNotices: List<HomePassiveNotice>,
+    /**
+     * Backend clock of the snapshot that produced this Home (`statusBefore.serverTime`)
+     * with the monotonic receipt time, so it travels with the Home data it describes.
+     * Null when the response had no parseable server time.
+     */
+    val serverClock: ServerClockSnapshot? = null,
 )
 
 /**

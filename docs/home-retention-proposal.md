@@ -1,8 +1,10 @@
 # Proposal: retain the confirmed Home across engagement screens
 
-> **Status: proposal, not implemented.** Needs owner approval before implementation. Written on
-> `refactor/android-ux-maintenance` (stacked on `refactor/android-runtime-parity` at `4b3f107`). Web reference: pinned
-> Web `5ffc110`. Evidence labels: CONFIRMED (read in code), INFERRED (follows from code, not executed), UNVERIFIED.
+> **Status: Option A implemented in ANDROID-HOME-RETENTION-01** (`refactor/android-home-retention`, based on
+> `development` at `bf27b61`); see [As built](#as-built-android-home-retention-01). The analysis below was written on
+> `refactor/android-ux-maintenance` (stacked on `refactor/android-runtime-parity` at `4b3f107`) and is kept as the
+> decision record. Web reference: pinned Web `5ffc110`. Evidence labels: CONFIRMED (read in code), INFERRED (follows
+> from code, not executed), UNVERIFIED.
 
 ## Problem
 
@@ -103,6 +105,59 @@ stays inside `HomeCoordinator` ownership rules that already exist.
   does nothing.
 - External-notification and `SECOND_CHAT_STARTED` returns use the retained Home.
 - A DRAFT transition while away still reroutes after the confirmed read.
+
+## As built (ANDROID-HOME-RETENTION-01)
+
+Option A, with these decisions and refinements (CONFIRMED in code and covered by `HomeRetentionTest` and
+`RealsRootViewModelHomeRetentionTest`):
+
+- **Routing decision (owner).** The retained Home never routes. A confirmed return read keeps today's Android routing
+  through the shared engagement gate, including opening a pending first chat.
+- **Capture.** The public `openFirstChat`, `openSecondChat`, `openVisualApproval`, `openScheduling` and
+  `openConnectionPartnerProfile` capture the current Ready. A confirmed read that enters an engagement captures its
+  confirmed Ready first. `returnHome` captures a same-owner Ready it replaces (for example, `SECOND_CHAT_STARTED` opened
+  on Home). Every confirmed install refreshes the capture, so a return from a screen not entered from Home (activation,
+  pending engagement) never shows an older Home.
+- **Validity.** Same `ProfileOwnerKey` (authentication session, user, profile), `isSessionCurrent`, and the live
+  authentication session id (`SessionCoordinator.liveAuthenticationSessionId`) equal to the session's. A null or
+  different live id never reuses it. Since review H2, the live id is also checked directly (not through the permissive
+  `isLoadedSessionCurrent`) by: the capture (`retainHomeFrom`, before it records or drops anything), the return
+  operation and its queue recovery (every publication after each suspension), loads that consume the retained queue
+  requirement, and the recovery of a superseded queue write. An obsolete return publishes nothing and never reads or
+  drops the live owner's retained Home or queue requirement; it is rejected before it starts a Home operation, so it
+  never supersedes a live owner's read in flight. A queue recovery superseded before its coroutine runs publishes no
+  loading state and sends no read.
+- **Content.** Home, version and boundary (one value), whether a full read was still required, the local Search blocker
+  and an affinity summary that is complete for the owner's profile. An affinity summary is not retained while a
+  questionnaire write is in flight; an incomplete one keeps the previous complete summary of the same owner.
+- **Queue requirement.** Recorded for the owner when the captured Ready requires queue reconciliation, also without a
+  displayable Home. Every `loadHomeForReady` for that owner (returns, engagement `ReloadHome`, pending
+  `SECOND_CHAT_STARTED`, notification refreshes, post-legal entry) runs queue recovery instead of a plain read while
+  the requirement is recorded or a queue write of that owner is outstanding; nothing is replayed.
+- **Queue writes (review H1).** Admission, leave and automatic re-entry writes are tracked per owner (outstanding count
+  and the sequence of their last start or completion). A queue recovery settles membership, and clears the requirement,
+  only from a sample taken with no write of that owner outstanding and none started or ended during it. Reads that
+  overlap a write keep the last confirmed Home with queue reconciliation required (Search and engagement actions
+  blocked, error with retry); if the write ended during the reads, one more sample is taken. A write whose operation
+  was superseded (navigation or a newer Home operation) records the requirement for its owner when it ends, unless it
+  was definitely rejected (4xx other than 408, auth), and only while that owner's authentication is live; an idle
+  Home of that owner then recovers queue and Home once. A replaced owner is never marked or recovered.
+- **Callers.** `FirstChatActionResult.ReloadHome`, `VisualApprovalFlowResult.ReloadHome` and the pending
+  `SECOND_CHAT_STARTED` open use `returnHome`, keeping their message, surface and `autoNavigateEngagements`. The first
+  chat reload drops the retained local Search blocker, as before.
+- **Invalidation.** Sign-out, terminal authentication failure and account restriction clear it at once; a published
+  `Login`, `AccountSuspended`, `PermanentBanAppeal`, `AccountDeletionPending`, `AccountDeletionScheduled` or
+  `MissingFirebase` state clears it as well. Process death loses it.
+- **Display-only until confirmed (review H3).** Home-origin engagement actions (first and second chat entry, visual
+  review, scheduling, partner profile, second chat dismissal) are disabled in the UI and ignored by their root
+  handlers while a Home read is in flight or reconciliation is required (`HomeUiState.allowsEngagementActions`),
+  including after a failed or unsettled return read. "Reintentar estado" (now also on Activity, with the error),
+  Activity and Back navigation, notification entry, confirmed routing and chat safety controls stay available. Search
+  was already gated. Leaving the queue (cancel search) stays available as a safe exit: it is reconciled and never
+  replayed.
+- **Overlaps.** No new deduplication was added: a read started after an event (notification, manual retry) is
+  necessary, and the older result is rejected by the Home operation generation. Silent polls stay suppressed while the
+  return read is in flight.
 
 ## Migration risks
 

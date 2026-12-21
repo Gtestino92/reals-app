@@ -3,6 +3,10 @@
 import com.reals.app.core.network.ApiExecutor
 import com.reals.app.core.network.ApiResult
 import com.reals.app.core.network.map
+import com.reals.app.core.time.AndroidElapsedRealtimeClock
+import com.reals.app.core.time.ElapsedRealtimeClock
+import com.reals.app.core.time.ServerClockSnapshot
+import com.reals.app.core.time.backendInstantOrNull
 import com.reals.app.data.api.AuthTokenProvider
 import com.reals.app.data.api.RealsApi
 import com.reals.app.data.dto.RegisterPushTokenRequestDto
@@ -20,6 +24,7 @@ class MeRepository(
     private val api: RealsApi,
     tokenProvider: AuthTokenProvider,
     apiExecutor: ApiExecutor,
+    private val elapsedRealtimeClock: ElapsedRealtimeClock = AndroidElapsedRealtimeClock,
 ) : AuthenticatedRepository(tokenProvider, apiExecutor) {
     suspend fun provisionMe(): ApiResult<BackendUser> =
         authorizedCall { authorization -> api.provisionMe(authorization) }
@@ -37,9 +42,16 @@ class MeRepository(
         authorizedCall { authorization -> api.getHome(authorization) }
             .map { it.toDomain() }
 
+    /** The Home carries the snapshot's backend clock, stamped with the monotonic receipt time. */
     suspend fun getHomeSnapshot(): ApiResult<HomeSnapshot> =
         authorizedCall { authorization -> api.getHomeSnapshot(authorization) }
-            .map { it.toDomain() }
+            .map { dto ->
+                val receivedAt = elapsedRealtimeClock.elapsedRealtimeMillis()
+                val snapshot = dto.toDomain()
+                val serverClock = backendInstantOrNull(snapshot.statusBefore.serverTime)
+                    ?.let { ServerClockSnapshot(it.toEpochMilli(), receivedAt) }
+                snapshot.copy(home = snapshot.home.copy(serverClock = serverClock))
+            }
 
     suspend fun getHomeStatus(): ApiResult<HomeStatus> =
         authorizedCall { authorization -> api.getHomeStatus(authorization) }

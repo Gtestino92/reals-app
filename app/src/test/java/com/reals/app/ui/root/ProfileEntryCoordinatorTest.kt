@@ -20,6 +20,7 @@ import com.reals.app.testutil.testApiExecutor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
@@ -184,7 +185,10 @@ class ProfileEntryCoordinatorTest {
         assertTrue(result.ready.home.homeLoading)
         assertTrue(result.autoNavigateEngagements)
         assertEquals(listOf("getHomeSnapshot"), api.calls)
-        assertEquals(returnedHome.toDomain(), result.preloadedHome?.home)
+        val preloaded = result.preloadedHome?.home
+        // The repository stamps the snapshot's backend clock; the Home data is the returned one.
+        assertNotNull(preloaded?.serverClock)
+        assertEquals(returnedHome.toDomain(), preloaded?.copy(serverClock = null))
     }
 
     @Test

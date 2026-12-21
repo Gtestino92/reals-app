@@ -1,5 +1,6 @@
 package com.reals.app.ui.matchmaking
 
+import com.reals.app.core.time.ServerClockSnapshot
 import com.reals.app.domain.model.HomeActiveInteractionsSummary
 
 data class HomeScreenModel(
@@ -54,6 +55,8 @@ sealed interface HomeNextStepItem {
         val entryClosesAt: String? = null,
         val myAttendanceStatus: String? = null,
         val requiresAction: Boolean = false,
+        /** Backend clock of the Home snapshot that produced this item (entry cutoff gating). */
+        val serverClock: ServerClockSnapshot? = null,
     ) : HomeNextStepItem
 
     data class SecondChatAvailable(
@@ -68,6 +71,8 @@ sealed interface HomeNextStepItem {
         val entryClosesAt: String? = null,
         val myAttendanceStatus: String? = null,
         val requiresAction: Boolean = false,
+        /** Backend clock of the Home snapshot that produced this item (entry cutoff gating). */
+        val serverClock: ServerClockSnapshot? = null,
     ) : HomeNextStepItem
 
     data class SecondChatExpired(

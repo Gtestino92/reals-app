@@ -102,6 +102,8 @@ internal fun HomePriorityBlock(
     presentation: HomePendingPresentation,
     busy: Boolean,
     nowMillis: Long,
+    /** Engagement entries stay disabled while the displayed Home is unconfirmed; Activity stays reachable. */
+    engagementBusy: Boolean = busy,
     onOpenPending: () -> Unit,
     onOpenVisualApproval: (matchId: String) -> Unit,
     onOpenSecondChat: (connectionId: String, matchId: String, partnerName: String?) -> Unit,
@@ -129,6 +131,7 @@ internal fun HomePriorityBlock(
                 HomePriorityRow(
                     item = item,
                     busy = busy,
+                    engagementBusy = engagementBusy,
                     nowMillis = nowMillis,
                     onOpenPending = onOpenPending,
                     onOpenVisualApproval = onOpenVisualApproval,
@@ -152,6 +155,7 @@ internal fun HomePriorityBlock(
 private fun HomePriorityRow(
     item: HomePriorityItem,
     busy: Boolean,
+    engagementBusy: Boolean,
     nowMillis: Long,
     onOpenPending: () -> Unit,
     onOpenVisualApproval: (matchId: String) -> Unit,
@@ -163,13 +167,15 @@ private fun HomePriorityRow(
         is HomePriorityItem.VisualReview -> null
     }
     val secondChatPresentation = nextStep?.secondChatHomePresentation(nowMillis)
-    val enabled = !busy && when (item) {
-        is HomePriorityItem.VisualReview -> true
+    val enabled = when (item) {
+        is HomePriorityItem.VisualReview -> !engagementBusy
         is HomePriorityItem.SecondChatOpen ->
-            secondChatPresentation?.canOpenChat == true &&
+            !engagementBusy &&
+                secondChatPresentation?.canOpenChat == true &&
                 item.item.connectionIdForSecondChat().isNotBlank() &&
                 item.item.matchIdForProfile().isNotBlank()
-        is HomePriorityItem.SecondChatStartingSoon -> true
+        // Opens Activity only: safe navigation.
+        is HomePriorityItem.SecondChatStartingSoon -> !busy
     }
     val onClick: () -> Unit = when (item) {
         is HomePriorityItem.VisualReview -> {
@@ -244,6 +250,10 @@ internal fun PendingInteractionsScreen(
     presentation: HomePendingPresentation,
     busy: Boolean,
     nowMillis: Long,
+    /** Engagement entries stay disabled while the displayed Home is unconfirmed; Back stays enabled. */
+    engagementBusy: Boolean = busy,
+    /** Retry of an unconfirmed Home whose read failed; shown with its error. */
+    onRetryHome: (() -> Unit)? = null,
     homeError: ApiError? = null,
     homeMessage: String? = null,
     onBackHome: () -> Unit,
@@ -284,6 +294,11 @@ internal fun PendingInteractionsScreen(
         // Results of actions taken here (for example dismissing a second chat) are shown here.
         homeError?.let {
             ApiErrorFeedbackCard(it, ErrorContext.Home)
+            if (onRetryHome != null && engagementBusy) {
+                OutlinedButton(onClick = onRetryHome, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (busy) "Actualizando..." else "Reintentar estado")
+                }
+            }
             Spacer(modifier = Modifier.height(16.dp))
         }
         homeMessage?.let {
@@ -308,7 +323,7 @@ internal fun PendingInteractionsScreen(
             presentation.hubSections.forEach { section ->
                 PendingHubSection(
                     section = section,
-                    busy = busy,
+                    busy = engagementBusy,
                     nowMillis = nowMillis,
                     onOpenVisualApproval = onOpenVisualApproval,
                     onOpenScheduling = onOpenScheduling,
